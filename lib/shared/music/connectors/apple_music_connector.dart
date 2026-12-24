@@ -8,8 +8,7 @@ import 'apple_music_native_adapter.dart'
     if (dart.library.js_interop) 'apple_music_web_adapter.dart';
 import 'music_connector.dart';
 
-class AppleMusicConnector
-    implements MusicConnector, DeviceLibrary, SectionAudio {
+class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
   AppleMusicConnector(this.auth, {this.invoke = invokeMusic});
   final AppleMusicAuthService auth;
   final Future<dynamic> Function(String, Map<String, dynamic>) invoke;
@@ -150,32 +149,40 @@ class AppleMusicConnector
       e.song.appleMusicId != null &&
       await _call('available', {'id': e.song.appleMusicId}) == true;
   @override
-  bool get canFade => _canFade;
-  bool _canFade = false, _background = false, _inClass = false;
-  @override
-  void useBackgroundPlayback(bool enabled, {bool inClass = false}) {
-    _inClass = inClass;
-    _background = enabled;
-  }
+  bool get supportsQueue => !kIsWeb && supported;
 
   @override
-  Future<void> fadeOut(Duration duration) async {
-    if (!_canFade) return;
-    await _call('fade', {'milliseconds': duration.inMilliseconds});
+  Future<void> loadQueue(
+    List<Entry> tracks, {
+    required int start,
+    required bool repeat,
+    required bool inClass,
+  }) async {
+    if (!supportsQueue ||
+        start < 0 ||
+        start >= tracks.length ||
+        tracks.any((e) => trackId(e) == null)) {
+      throw const LibraryIssue('missing');
+    }
+    await _call('loadQueue', {
+      'tracks': [
+        for (final e in tracks) {'id': trackId(e), 'occurrence': e.song.id},
+      ],
+      'start': start,
+      'repeat': repeat,
+      'inClass': inClass,
+    }, seconds: 60);
   }
 
   @override
   Future<void> load(Entry e) async {
-    if (e.song.source != source || e.song.appleMusicId == null) {
-      throw const LibraryIssue('missing');
+    if (kIsWeb) {
+      final id = trackId(e);
+      if (id == null) throw const LibraryIssue('missing');
+      await _call('load', {'id': id}, seconds: 30);
+    } else {
+      await loadQueue([e], start: 0, repeat: false, inClass: false);
     }
-    _canFade = false;
-    final result = await _call('load', {
-      'id': e.song.appleMusicId,
-      'background': _background,
-      'inClass': _inClass,
-    }, seconds: 30);
-    _canFade = result == 'local';
   }
 
   @override
@@ -191,7 +198,6 @@ class AppleMusicConnector
   @override
   Future<void> stop() async {
     await _call('stop', {});
-    _canFade = false;
   }
 
   @override
@@ -206,6 +212,7 @@ class AppleMusicConnector
       position: Duration(milliseconds: ((m['seconds'] as num) * 1000).round()),
       playing: m['playing'] == true,
       ended: m['ended'] == true,
+      occurrence: m['occurrence'] as String?,
     );
   }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'class_focus_settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
@@ -340,7 +341,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
             group(
               'Playback',
               Icons.play_circle_outline,
-              'Autoplay, fades and screen lock',
+              'Autoplay, background audio and Focus',
               [
                 toggle(
                   Pref.advance,
@@ -366,12 +367,14 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                   help: 'Start cooldown automatically.',
                   enabled: s.get(Pref.advance),
                 ),
-                options(Pref.fade, 'Section fade', seconds),
-                const ListTile(
-                  subtitle: Text(
-                    'Manual starts fade compatible local tracks. Apple Music streams and protected tracks switch directly.',
-                  ),
-                ),
+                if (music.source == 'apple-ios')
+                  const ListTile(
+                    subtitle: Text(
+                      'MusicKit follows your section settings when a queue starts. Changes apply to the next queue. Manual section starts switch directly.',
+                    ),
+                  )
+                else
+                  options(Pref.fade, 'Rehearsal fade', seconds),
                 toggle(
                   Pref.shufflePre,
                   'Shuffle pre-workout',
@@ -385,35 +388,12 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                 toggle(
                   Pref.background,
                   'Continue in background',
-                  help:
-                      'Allow audio when you lock the screen or switch apps. '
-                      'iOS may delay the next song until you return.',
+                  help: music.source == 'apple-ios'
+                      ? 'Keep MusicKit playing when you switch apps or lock the phone. Music stops at manual section breaks. Calls and other audio may still pause it.'
+                      : 'Allow playback to continue when you switch apps.',
                 ),
-                if (music.source == 'apple-ios' && s.get(Pref.background))
-                  toggle(
-                    Pref.systemQueue,
-                    'Use Music app for locked playback',
-                    help:
-                        'Let the Music app play streamed or protected songs while locked. '
-                        'The next such song replaces your Music queue. Turn off Repeat in Music.',
-                  ),
-                if (music.source == 'apple-ios')
-                  const ExpansionTile(
-                    leading: Icon(Icons.notifications_off_outlined),
-                    title: Text('Quiet the studio'),
-                    subtitle: Text('Set up an iPhone Focus for class'),
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        child: Text(
-                          '1. In iPhone Settings → Focus, create a Class Focus. Under People and Apps, choose Allow Notifications From and leave both lists empty.\n\n'
-                          '2. Allow calls from allowed people only. Turn off repeated calls, time-sensitive notifications and intelligent breakthrough if shown. Check alarms and emergency exceptions.\n\n'
-                          '3. Turn on Class Focus in Control Center for the whole ride. A time limit keeps it active when you switch apps.\n\n'
-                          'Cycle Coach can’t silence your phone. Alarms, calls you accept and other audio can interrupt playback.',
-                        ),
-                      ),
-                    ],
-                  ),
+                if (music.supported && music.source == 'apple-ios')
+                  const ClassFocusSettings(),
                 toggle(Pref.confirmEnd, 'Confirm before ending a class'),
                 toggle(
                   Pref.autoReturn,
@@ -542,7 +522,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
               'Version and troubleshooting',
               [
                 const ListTile(
-                  title: Text('Version 0.3.0 (6)'),
+                  title: Text('Version 0.4.0 (7)'),
                   subtitle: Text(
                     'Plan and teach cycling classes with timed cues. Your classes are stored on this device.',
                   ),

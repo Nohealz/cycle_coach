@@ -104,6 +104,7 @@ void main() {
       position: const Duration(seconds: 95),
       playing: false,
       ended: true,
+      occurrence: null,
     ));
     await sample;
     expect(player.position, Duration.zero);

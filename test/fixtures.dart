@@ -107,6 +107,7 @@ class FakeMusic implements MusicConnector {
       position: Duration(seconds: seconds),
       playing: playing,
       ended: ended,
+      occurrence: null,
     );
   }
 

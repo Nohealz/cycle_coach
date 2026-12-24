@@ -27,9 +27,6 @@ class LocalMusic extends FakeMusic implements SectionAudio {
     calls.add('fade ${duration.inMilliseconds}');
     return fade.future;
   }
-
-  @override
-  void useBackgroundPlayback(bool enabled, {bool inClass = false}) {}
 }
 
 const defaults = Preferences();

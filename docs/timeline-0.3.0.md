@@ -22,4 +22,4 @@ The local restore point for 0.2.0 (5) is Git commit `f1f6ad7`. The library still
 - [ ] At a studio viewing distance check the five-second pulse, border and cue movement. Repeat with Reduce Motion on. Check both phone orientations.
 - [ ] Scroll past a section divider. Expand a future song and edit its theme. Leave a cue editor open through a song change. Verify the draft survives, the playback indicator updates and Save applies to the intended song. Repeat with Cancel.
 - [ ] Check that Back to Live closes expanded previews and restores the current position. Turn off automatic return, repeat a warning and verify that manual return still works.
-- [ ] Rehearse the class with both iPhone pickers and your studio output. Test locking, interruption recovery and the mini player. Review the existing [playback limits](studio-0.2.0.md#playback-limits) before testing fades or the optional Music app queue.
+- [ ] Rehearse the class with both iPhone pickers and your studio output. Test locking, interruption recovery and the mini player. Follow the [MusicKit and Focus checks](class-files-and-music.md#iphone-acceptance-checks) before relying on background playback.

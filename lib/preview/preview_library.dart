@@ -95,8 +95,7 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
   bool get canFade => true;
   @override
   Future<void> fadeOut(Duration duration) => Future<void>.delayed(duration);
-  @override
-  void useBackgroundPlayback(bool enabled, {bool inClass = false}) {}
+
   PreviewLibrary(this.clock);
   final PreviewClock clock;
   bool access = true;
@@ -207,6 +206,7 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
       position: ended ? length : position,
       playing: !ended && _startedAt != null,
       ended: ended,
+      occurrence: null,
     );
   }
 

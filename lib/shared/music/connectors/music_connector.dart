@@ -6,7 +6,23 @@ typedef MusicPage = ({
   List<({String id, String name})> playlists,
   int? nextOffset,
 });
-typedef PositionSample = ({Duration position, bool playing, bool ended});
+typedef PositionSample = ({
+  Duration position,
+  bool playing,
+  bool ended,
+  String? occurrence,
+});
+
+/// Queue a contiguous run in the OS so playback can advance without Dart.
+abstract interface class QueueAudio {
+  bool get supportsQueue;
+  Future<void> loadQueue(
+    List<Entry> tracks, {
+    required int start,
+    required bool repeat,
+    required bool inClass,
+  });
+}
 
 enum LibraryAccess { undetermined, authorized, denied, restricted }
 
@@ -25,6 +41,10 @@ class LibraryIssue implements Exception {
       'Reconnect your library in Settings or use silent rehearsal.',
     'missing' =>
       'This track is missing. Replace it with a song in your library.',
+    'unplayable' =>
+      'MusicKit could not identify a playable copy. Check the song in Music or replace it.',
+    'focus' =>
+      'Focus shortcut did not finish. Check Focus in Control Center, then tap Play to continue manually.',
     'prepare_failed' =>
       'Open this song in Music and check that it plays. Try downloading it before class.',
     'changed' =>
@@ -49,7 +69,6 @@ abstract interface class DeviceLibrary {
 abstract interface class SectionAudio {
   bool get canFade;
   Future<void> fadeOut(Duration duration);
-  void useBackgroundPlayback(bool enabled, {bool inClass = false});
 }
 
 /// Only the active connector may resolve its own library references. A song

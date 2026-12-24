@@ -7,6 +7,7 @@ import 'package:cycle_coach/features/classes/data/class_repo.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
+import 'package:cycle_coach/shared/services/class_focus.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 
 final sessionProvider = StateNotifierProvider<SessionController, LiveSession?>((
@@ -59,6 +60,7 @@ class SessionController extends StateNotifier<LiveSession?>
       silent: silent,
       preferences: preferences,
       isSession: true,
+      requestFocus: music.source == 'apple-ios' ? ClassFocus.start : null,
     );
     final session = LiveSession(ride.id, ride.name, player);
     state = session;
@@ -87,10 +89,10 @@ class SessionController extends StateNotifier<LiveSession?>
     final player = this.state?.player;
     if (player == null) return;
     if (state == AppLifecycleState.resumed) {
-      unawaited(player.sample());
+      unawaited(player.sample(resume: true));
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      if (!preferences.get(Pref.background)) player.interrupt();
+      player.enterBackground();
     }
   }
 

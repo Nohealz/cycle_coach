@@ -26,7 +26,7 @@ abstract final class Pref {
   static const shufflePost = Setting('shufflePost', false);
   static const confirmEnd = Setting('confirmEnd', true);
   static const background = Setting('background', true);
-  static const systemQueue = Setting('systemQueue', false);
+  static const classFocus = Setting('classFocus', false);
   static const warning = Setting('warning', 10, [5, 10, 15, 20, 30]);
   static const pulseAt = Setting('pulseAt', 5, [2, 3, 5, 8, 10]);
   static const pulse = Setting('pulse', true);
@@ -85,6 +85,7 @@ class PreferenceStore extends StateNotifier<Preferences> {
       final map = jsonDecode(stored);
       if (mounted && map is Map<String, dynamic>) {
         // Preserve an explicit opt-out from the retired inactivity timer.
+        map.remove('systemQueue');
         final oldDelay = map.remove('returnDelay');
         map.putIfAbsent(Pref.autoReturn.key, () => oldDelay != 0);
         state = Preferences(map);

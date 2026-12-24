@@ -12,13 +12,15 @@ Use **Try sample class** on a fresh installation for a 13-minute silent ride. Th
 2. Search **Songs** by title, artist or album, open **Playlists**, or choose **Open iPhone music picker** to browse with [Apple's picker](https://developer.apple.com/documentation/mediaplayer/displaying-a-media-picker-from-your-app). To find a song outside your library, add it in Music, then refresh Cycle Coach.
 3. Tap songs in the order you want or choose **Select all** in a playlist. The selection count and duration follow you across searches. Each song is selected once. Tap **Add** with the count to insert the tracks. For repeats, copy a song in the editor.
 
-The native connection uses the iPhone's authorized Music library. It needs no MusicKit web token. Cloud tracks depend on the signed-in account and connectivity. Check each track before class. The library browser follows familiar [djay browsing patterns](https://help.algoriddim.com/user-manual/djay-ios/music-library/navigating), with artwork, search and a source switch. Spotify and file uploads are unsupported.
+On iOS 16 or later the native connection uses MusicKit and the iPhone's authorized Music library. Enable the MusicKit App Service on the existing Apple Developer App ID. It needs no MusicKit web token. Cloud tracks depend on the signed-in account and connectivity. Check each track before class. The library browser follows familiar [djay browsing patterns](https://help.algoriddim.com/user-manual/djay-ios/music-library/navigating), with artwork, search and a source switch. Spotify and file uploads are unsupported.
 
 Use the track menu to copy once, replace or remove a song. Drag the handle to reorder. Open the cue editor, seek to a position and tap **Mark cue**. Save the class to commit draft changes. Use **OK** beside the title to close the keyboard. Tap the name to edit it again.
 
 Each placement has an optional **Song theme**. Type a coaching goal such as “Standing climb” for the primary player label. The title and artist stay visible beneath it. Clear the field to restore the original display. Themes travel with copies, replacements and backups.
 
-### Teach a class
+### Rehearse a class
+
+Check [music playback, file sharing and Class Focus](docs/class-files-and-music.md) before rehearsing. Use **Settings → Playback → Set up Class Focus** for the optional timed iPhone shortcut. Check alarms and emergency exceptions separately.
 
 - **Play** starts the first nonempty section. By default pre-workout loops until **Start Class**. Workout advances to post-workout automatically. **Start Cooldown** starts it early. Change these defaults independently in **Settings → Playback**.
 - Scroll below **NOW** and **NEXT CUE** to browse upcoming songs. Tap a header to open or collapse it. Tap **Pre**, **Workout** or **Post** to review that entire section, including past songs and cues. **Play this track** asks before changing songs. Use the lock to prevent accidental playback changes.
@@ -63,4 +65,4 @@ The first load converts legacy classes, songs and cues into a single versioned s
 
 `flutter build web --release` creates the silent demo by default. To enable the web music picker, configure the [token service](server/README.md), then use `--dart-define=APPLE_MUSIC_TOKEN_URL=https://your-host/v1/apple-music/token`. Set the same environment variable in Netlify. Match the exact origin in `web/_headers` and restrict CORS to the web app's origin. Check the deployed headers, sign-in popup, user library access, queue and playback clock in staging. No browser session or developer token is required by the tests.
 
-The browser bridge uses MusicKit JS and requests the authorized user's library only. The native player uses [Apple MediaPlayer](https://developer.apple.com/documentation/mediaplayer/mpmusicplayercontroller). The availability check verifies references and permission. Cloud availability, subscription and audio routing still need an actual rehearsal.
+The browser bridge uses MusicKit JS and requests the authorized user's library only. The native player uses [MusicKit ApplicationMusicPlayer](https://developer.apple.com/documentation/musickit/applicationmusicplayer). The availability check verifies references and permission. Cloud availability, subscription and audio routing still need an actual rehearsal.

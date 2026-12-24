@@ -49,7 +49,9 @@ Future<Map<String, String>> checkTracks(
     }
     try {
       if (!await music.available(e)) {
-        problems[e.song.id] = 'No longer in this library';
+        problems[e.song.id] = music.source == 'apple-ios'
+            ? 'No playable library match. Check Music or replace the song.'
+            : 'No longer in this library';
       }
     } on LibraryIssue catch (error) {
       problems[e.song.id] = error.message;

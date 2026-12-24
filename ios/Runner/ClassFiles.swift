@@ -11,7 +11,13 @@ final class SceneDelegate: FlutterSceneDelegate {
 
   override func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     super.scene(scene, openURLContexts: contexts)
+    ClassFocus.shared.receive(contexts)
     ClassFiles.shared.receive(contexts)
+  }
+
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+    super.sceneDidBecomeActive(scene)
+    ClassFocus.shared.becameActive()
   }
 }
 

@@ -151,8 +151,9 @@ void main() {
               'tracks': [row],
               'skipped': 0,
             };
-          case 'load':
-            expect(call.arguments['id'], id);
+          case 'loadQueue':
+            expect(call.arguments['tracks'].single['id'], id);
+            expect(call.arguments['inClass'], isFalse);
             return null;
           case 'play':
           case 'stop':
@@ -186,44 +187,51 @@ void main() {
     },
   );
   test(
-    'iOS queue requires opt-in and gain changes only apply to local playback',
+    'iPhone sends one run with distinct occurrences for duplicate songs',
     () async {
-      final loads = <bool>[];
-      final classes = <bool>[];
-      final fades = <int>[];
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {
+          'tracks': [row],
+          'skipped': 0,
+        },
+      );
+      final first = (await music.pick(single: true))!.tracks.single;
+      final next = first.duplicate();
       messenger.setMockMethodCallHandler(channel, (call) async {
-        switch (call.method) {
-          case 'pick':
-            return {
-              'tracks': [row],
-              'skipped': 0,
-            };
-          case 'load':
-            loads.add(call.arguments['background'] as bool);
-            classes.add(call.arguments['inClass'] as bool);
-            return loads.length == 1 ? 'local' : null;
-          case 'fade':
-            fades.add(call.arguments['milliseconds'] as int);
-            return null;
-          case 'stop':
-            return null;
-          default:
-            fail('Unexpected call: ${call.method}');
+        methods.add(call.method);
+        if (call.method == 'loadQueue') {
+          expect(call.arguments, {
+            'tracks': [
+              {'id': id, 'occurrence': first.song.id},
+              {'id': id, 'occurrence': next.song.id},
+            ],
+            'start': 1,
+            'repeat': true,
+            'inClass': true,
+          });
+          return null;
         }
+        if (call.method == 'position') {
+          return {
+            'seconds': 11.25,
+            'occurrence': next.song.id,
+            'playing': true,
+            'ended': false,
+          };
+        }
+        fail('Unexpected call ${call.method}');
       });
-      final track = (await music.pick(single: true))!.tracks.single;
-      await music.load(track);
-      expect(music.canFade, true);
-      await music.fadeOut(const Duration(seconds: 3));
-      await music.stop();
-      expect(music.canFade, false);
-      music.useBackgroundPlayback(true, inClass: true);
-      await music.load(track);
-      expect(music.canFade, false);
-      await music.fadeOut(const Duration(seconds: 3));
-      expect(loads, [false, true]);
-      expect(classes, [false, true]);
-      expect(fades, [3000]);
+      await music.loadQueue(
+        [first, next],
+        start: 1,
+        repeat: true,
+        inClass: true,
+      );
+      final sample = await music.position();
+      expect(sample.occurrence, next.song.id);
+      expect(sample.position.inMilliseconds, 11250);
+      expect(methods, ['loadQueue', 'position']);
     },
   );
 }

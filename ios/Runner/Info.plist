@@ -4,6 +4,17 @@
 <dict>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Choose songs and playlists from your music library and play them with timed cycling cues.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.electrotraide.cycle-coach.focus</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>cyclecoach-focus</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
