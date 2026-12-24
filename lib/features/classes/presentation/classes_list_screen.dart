@@ -1,137 +1,267 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
-import 'package:cycle_coach/features/class_player/domain/class_player_arguments.dart';
-import 'package:cycle_coach/features/classes/data/class_repo.dart';
-import 'package:cycle_coach/features/classes/domain/class_providers.dart';
+import '../data/class_repo.dart';
+import 'package:cycle_coach/shared/theme/app_theme.dart';
+import 'package:cycle_coach/shared/utils/formatting.dart';
+import 'package:cycle_coach/shared/data/song_repository.dart';
 
 class ClassesListScreen extends ConsumerWidget {
   const ClassesListScreen({super.key});
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final classes = ref.watch(classesProvider);
-    final navigator = Navigator.of(context);
+    final repo = ref.read(classesProvider.notifier);
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(
-          onPressed: () {
-            if (navigator.canPop()) {
-              navigator.pop();
-            } else {
-              context.go('/');
-            }
-          },
-        ),
-        title: const Text('Saved Classes'),
+        leading: const BackLink(),
+        title: const Text('Classes'),
         actions: [
           IconButton(
-            tooltip: 'New Class',
+            tooltip: 'Back up or restore',
+            onPressed: classes.hasValue
+                ? () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const BackupScreen()),
+                  )
+                : null,
+            icon: const Icon(Icons.settings_backup_restore_rounded),
+          ),
+          IconButton(
+            tooltip: 'New class',
             onPressed: () => context.push('/create-class'),
             icon: const Icon(Icons.add_circle_outline),
           ),
         ],
       ),
-      body: classes.isEmpty
-          ? const Center(
-              child: Text('No classes yet. Tap the + button to create one.'),
-            )
-          : ListView.separated(
-              itemCount: classes.length,
-              separatorBuilder: (context, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final item = classes[index];
-                final workoutCount = item.workoutPlaylist.length;
-                return ListTile(
-                  title: Text(item.name),
-                  subtitle: Text(
-                    'Workout tracks: $workoutCount - Updated ${_formatDate(item.updatedAt)}',
+      body: PageBody(
+        child: classes.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, _) =>
+              LibraryError(retry: () => ref.invalidate(classesProvider)),
+          data: (rides) {
+            if (rides.isEmpty) {
+              return Center(
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.add),
+                  onPressed: () => context.push('/create-class'),
+                  label: const Text('Create Class'),
+                ),
+              );
+            }
+            return ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemCount: rides.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              itemBuilder: (ctx, i) {
+                final r = rides[i];
+                final id = Uri.encodeQueryComponent(r.id);
+                return Container(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 12, 16),
+                  decoration: BoxDecoration(
+                    color: panel,
+                    borderRadius: BorderRadius.circular(20),
                   ),
-                  trailing: Wrap(
-                    spacing: 8,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          ref.read(currentClassIdProvider.notifier).state =
-                              item.id;
-                          context.push(
-                            '/class-player',
-                            extra: ClassPlayerLaunchArgs(classId: item.id),
-                          );
-                        },
-                        icon: const Icon(Icons.play_arrow),
-                        label: const Text('Play'),
+                      Row(
+                        children: [
+                          Expanded(child: Text(r.name, style: heading)),
+                          PopupMenuButton<String>(
+                            tooltip: 'Class options',
+                            onSelected: (action) async {
+                              try {
+                                if (action == 'duplicate') {
+                                  await repo.save(
+                                    r.duplicate('${r.name} (copy)'),
+                                  );
+                                } else if (await confirm(
+                                      context,
+                                      'Delete class?',
+                                      'Remove “${r.name}” and its cues from this device?',
+                                      'Delete',
+                                    ) &&
+                                    context.mounted) {
+                                  await repo.delete(r.id);
+                                }
+                              } catch (_) {
+                                if (context.mounted) {
+                                  notice(
+                                    context,
+                                    'Could not save changes. Please try again.',
+                                  );
+                                }
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                value: 'duplicate',
+                                child: Text('Duplicate'),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete'),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                      OutlinedButton.icon(
-                        onPressed: () =>
-                            context.push('/create-class', extra: item.id),
-                        icon: const Icon(Icons.edit),
-                        label: const Text('Edit'),
+                      Text(
+                        '${durationToMMSS(r.duration)}  •  ${trackCount(r.entries.length)}  •  ${cueCount(r.entries.fold<int>(0, (n, e) => n + e.cues.length))}',
+                        style: const TextStyle(color: muted),
                       ),
-                      IconButton(
-                        tooltip: 'Delete class',
-                        onPressed: () async {
-                          final confirmed = await showDialog<bool>(
-                                context: context,
-                                builder: (context) => AlertDialog(
-                                  title: const Text('Delete class?'),
-                                  content: Text(
-                                    'Delete "${item.name}" and all associated data?',
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.of(context).pop(false),
-                                      child: const Text('Cancel'),
-                                    ),
-                                    FilledButton(
-                                      onPressed: () =>
-                                          Navigator.of(context).pop(true),
-                                      style: FilledButton.styleFrom(
-                                        backgroundColor: Theme.of(context)
-                                            .colorScheme
-                                            .error,
-                                        foregroundColor: Theme.of(context)
-                                            .colorScheme
-                                            .onError,
-                                      ),
-                                      child: const Text('Delete'),
-                                    ),
-                                  ],
-                                ),
-                              ) ??
-                              false;
-                          if (!confirmed || !context.mounted) return;
-                          ref.read(classesProvider.notifier).delete(item.id);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Deleted "${item.name}"'),
-                            ),
-                          );
-                        },
-                        icon: Icon(
-                          Icons.delete_outline,
-                          color: Theme.of(context).colorScheme.error,
+                      if (r.entries.any(isDemo))
+                        const Padding(
+                          padding: EdgeInsets.only(top: 6),
+                          child: Text(
+                            'Includes silent rehearsal tracks',
+                            style: TextStyle(color: aqua),
+                          ),
                         ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          FilledButton.icon(
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: const Text('Play'),
+                            onPressed: () =>
+                                context.push('/class-player?id=$id'),
+                          ),
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('Edit'),
+                            onPressed: () =>
+                                context.push('/create-class?id=$id'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 );
               },
-            ),
+            );
+          },
+        ),
+      ),
     );
   }
+}
 
-  String _formatDate(DateTime date) {
-    final now = DateTime.now();
-    final difference = now.difference(date).inDays;
-    if (difference == 0) {
-      return 'today';
+class BackupScreen extends ConsumerStatefulWidget {
+  const BackupScreen({super.key});
+  @override
+  ConsumerState<BackupScreen> createState() => _BackupState();
+}
+
+class _BackupState extends ConsumerState<BackupScreen> {
+  final input = TextEditingController();
+  bool busy = false;
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> restore() async {
+    if (busy) return;
+    late List<Ride> rides;
+    try {
+      rides = decodeLibrary(input.text.trim());
+    } catch (_) {
+      notice(context, 'This is not a valid Cycle Coach backup.');
+      return;
     }
-    if (difference == 1) {
-      return 'yesterday';
+    if (rides.isEmpty) {
+      notice(context, 'This backup contains no classes.');
+      return;
     }
-    return '${difference}d ago';
+    if (!await confirm(
+          context,
+          'Restore ${rides.length} classes?',
+          'They will be added as separate copies. Existing classes will stay intact.',
+          'Restore',
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await ref.read(classesProvider.notifier).importCopies(rides);
+      if (mounted) {
+        notice(context, 'Classes restored.');
+        Navigator.pop(context);
+      }
+    } catch (_) {
+      if (mounted) {
+        notice(context, 'Could not restore. Check available storage.');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rides = ref.watch(classesProvider).requireValue;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Backup & restore')),
+      body: PageBody(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            const Text('Back up this device', style: heading),
+            const SizedBox(height: 10),
+            const Text(
+              'Copy your class names, track references and cues into a private text file. Audio and sign-in details are excluded. Track references may need relinking on another device.',
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.copy),
+              label: Text('Copy backup (${rides.length})'),
+              onPressed: rides.isEmpty
+                  ? null
+                  : () async {
+                      try {
+                        await Clipboard.setData(
+                          ClipboardData(text: encodeLibrary(rides)),
+                        );
+                        if (context.mounted) {
+                          notice(
+                            context,
+                            'Copied. Paste into a file to keep your backup.',
+                          );
+                        }
+                      } catch (_) {
+                        if (context.mounted) {
+                          notice(context, 'Clipboard access failed.');
+                        }
+                      }
+                    },
+            ),
+            const SizedBox(height: 32),
+            const Text('Restore a backup', style: heading),
+            const SizedBox(height: 14),
+            TextField(
+              controller: input,
+              maxLines: 6,
+              autocorrect: false,
+              decoration: const InputDecoration(
+                hintText: 'Paste your backup text here',
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: busy ? null : restore,
+              child: const Text('Review backup'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

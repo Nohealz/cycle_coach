@@ -1,0 +1,112 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:cycle_coach/features/classes/domain/ride.dart';
+import 'package:cycle_coach/preview/preview_library.dart';
+import 'package:cycle_coach/shared/data/song_repository.dart';
+import 'package:cycle_coach/shared/music/connectors/web_upload_connector.dart';
+import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
+import 'package:cycle_coach/shared/services/audio_player_service.dart';
+import 'fixtures.dart';
+
+void main() {
+  late Duration time;
+  late PreviewClock clock;
+  late PreviewLibrary library;
+  setUp(() {
+    time = Duration.zero;
+    clock = PreviewClock(() => time);
+    library = PreviewLibrary(clock);
+  });
+
+  test('paging, playlists, artist search and independent placements', () async {
+    final all = <Entry>[];
+    int? offset = 0;
+    while (offset != null) {
+      final page = await library.browse(offset: offset);
+      all.addAll(page.tracks);
+      offset = page.nextOffset;
+    }
+    final ids = all.map((t) => t.song.appleMusicId).toSet();
+    expect(all, hasLength(30));
+    expect(ids, hasLength(all.length));
+    final lists = (await library.browse()).playlists;
+    expect(lists, hasLength(4));
+    final byPlaylist = <String?>{};
+    for (final list in lists) {
+      final page = await library.browse(playlist: list.id);
+      byPlaylist.addAll(page.tracks.map((t) => t.song.appleMusicId));
+    }
+    expect(byPlaylist, ids);
+    final artist = await library.browse(query: '  luMi VAle ');
+    expect(artist.tracks, hasLength(4));
+    final again = (await library.browse(query: 'morning arc')).tracks.single;
+    expect(again.song.appleMusicId, all.first.song.appleMusicId);
+    expect(again.song.id, isNot(all.first.song.id));
+    expect((await library.browse(query: 'no such title')).tracks, isEmpty);
+    expect(await library.available(track('arc')), isFalse);
+    expect(trackProblem(again, FakeMusic()), contains('Relink'));
+  });
+
+  test(
+    'denying permission blocks only the test library, then permits retry',
+    () async {
+      final song = (await library.browse()).tracks.first;
+      library.access = false;
+      await expectLater(library.browse(), throwsA(isA<LibraryIssue>()));
+      final problems = await checkTracks([song, demoTracks().first], library);
+      expect(problems.keys, [song.song.id]);
+      library.access = true;
+      expect(await checkTracks([song], library), isEmpty);
+    },
+  );
+
+  test(
+    'changing speed preserves time, pauses, cues and mixed queue transitions',
+    () async {
+      final demo = demoTracks().first.withCues([cue]);
+      final song = (await library.browse()).tracks.first.withCues([cue]);
+      final player = RidePlayer(library, [
+        (kind: PlaylistKind.pre, entry: demo),
+        (kind: PlaylistKind.workout, entry: song),
+        (kind: PlaylistKind.post, entry: demo.duplicate()),
+      ], elapsed: clock.now);
+      addTearDown(player.dispose);
+      await player.toggle();
+      time += const Duration(seconds: 3);
+      clock.speed = 4;
+      time += const Duration(seconds: 8);
+      await player.sample();
+      expect(player.position.inSeconds, 35);
+      expect(player.cues.warning, isTrue);
+      await player.seek(const Duration(seconds: 146));
+      time += const Duration(seconds: 1);
+      await player.sample();
+      expect(player.index, 1);
+      expect(player.position, Duration.zero);
+      time += const Duration(seconds: 5);
+      clock.speed = 12;
+      time += const Duration(seconds: 2);
+      await player.sample();
+      expect(player.position.inSeconds, 44);
+      expect(player.cues.warning, isTrue);
+      time += const Duration(milliseconds: 125);
+      await player.toggle();
+      expect(player.position.inMilliseconds, 45500);
+      time += const Duration(minutes: 1);
+      expect((await library.position()).position.inMilliseconds, 45500);
+      await player.toggle();
+      time += const Duration(seconds: 1);
+      await player.sample();
+      expect(player.position.inMilliseconds, 57500);
+      expect(player.cues.current, cue);
+      await player.seek(player.length - const Duration(seconds: 3));
+      time += const Duration(seconds: 1);
+      await player.sample();
+      expect(player.index, 2);
+      expect(player.playing, isTrue);
+      time += const Duration(seconds: 13);
+      await player.sample();
+      expect(player.finished, isTrue);
+      expect(player.remaining, Duration.zero);
+    },
+  );
+}

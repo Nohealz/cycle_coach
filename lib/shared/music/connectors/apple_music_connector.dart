@@ -1,199 +1,193 @@
-import 'dart:convert';
-
+import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
-
-import 'package:cycle_coach/shared/data/song_model.dart';
 import 'package:cycle_coach/shared/services/apple_music_auth_service.dart';
-
+import 'package:cycle_coach/shared/models/song.dart';
+import 'package:cycle_coach/features/classes/domain/ride.dart';
+import 'apple_music_native_adapter.dart'
+    if (dart.library.js_interop) 'apple_music_web_adapter.dart';
 import 'music_connector.dart';
-import 'apple_music_web_adapter.dart';
 
-class AppleMusicConnector extends MusicConnector {
-  AppleMusicConnector(
-    this._authService, {
-    http.Client? httpClient,
-    AppleMusicWebAdapter? webAdapter,
-  }) : _client = httpClient ?? http.Client(),
-       _webAdapter = webAdapter ?? (kIsWeb ? AppleMusicWebAdapter() : null);
-
-  final AppleMusicAuthService _authService;
-  final http.Client _client;
-  final AppleMusicWebAdapter? _webAdapter;
-
-  bool _webAuthorized = false;
-
-  bool get _isSupported {
-    if (kIsWeb) {
-      return true;
-    }
-    return defaultTargetPlatform == TargetPlatform.iOS;
-  }
-
+class AppleMusicConnector implements MusicConnector, DeviceLibrary {
+  AppleMusicConnector(this.auth, {this.invoke = invokeMusic});
+  final AppleMusicAuthService auth;
+  final Future<dynamic> Function(String, Map<String, dynamic>) invoke;
   @override
-  String get name => 'Apple Music';
-
+  bool get supported => kIsWeb
+      ? tokenEndpoint.isNotEmpty
+      : defaultTargetPlatform == TargetPlatform.iOS;
   @override
-  bool get isSupported => _isSupported;
-
+  String get source => kIsWeb ? 'apple-web' : 'apple-ios';
   @override
-  String? get unsupportedMessage =>
-      'Apple Music is available on iOS and the web only.';
+  DeviceLibrary? get device => !kIsWeb && supported ? this : null;
 
-  @override
-  bool get supportsSearch => true;
-
-  @override
-  Future<void> ensureAuthorized() async {
-    if (!_isSupported) {
-      throw UnsupportedError(unsupportedMessage ?? 'Not supported.');
-    }
-    debugPrint('[AppleMusic] ensureAuthorized start (web=$kIsWeb)');
-    final adapter = _webAdapter;
-    if (kIsWeb && adapter != null) {
-      final token = await _authService.getDeveloperToken();
-      await adapter.ensureConfigured(token);
-      await adapter.authorize();
-      _webAuthorized = true;
-      debugPrint('[AppleMusic] ensureAuthorized complete (web)');
-      return;
-    }
-    await _authService.ensureAuthorized();
-    debugPrint('[AppleMusic] ensureAuthorized complete (native)');
-  }
-
-  @override
-  Future<List<SongModel>> fetchInitialCatalog() async {
-    debugPrint('[AppleMusic] fetchInitialCatalog start (web=$kIsWeb)');
-    final adapter = _webAdapter;
-    if (kIsWeb && adapter != null) {
-      if (!_webAuthorized) {
-        await ensureAuthorized();
-      }
-      // For web, prefer showing the user's playlists instead of charts.
-      await adapter.fetchMyPlaylists();
-      debugPrint('[AppleMusic] fetchInitialCatalog loaded playlists (no chart songs returned)');
-      return const <SongModel>[];
-    }
-    return _fetchChartsViaRest();
-  }
-
-  @override
-  Future<List<SongModel>> search(String query) async {
-    debugPrint('[AppleMusic] search start (web=$kIsWeb) query="$query"');
-    final adapter = _webAdapter;
-    if (kIsWeb && adapter != null) {
-      if (!_webAuthorized) {
-        await ensureAuthorized();
-      }
-      final result = await adapter.search(query);
-      debugPrint('[AppleMusic] search got results');
-      return _parseSearchSongs(result);
-    }
-    return _searchViaRest(query);
-  }
-
-  Future<List<SongModel>> _fetchChartsViaRest() async {
-    final token = await _authService.getDeveloperToken();
-    final uri = Uri.https('api.music.apple.com', '/v1/catalog/us/charts', {
-      'types': 'songs',
-      'limit': '20',
-    });
+  Future<dynamic> _call(
+    String method,
+    Map<String, dynamic> args, {
+    int? seconds = 15,
+  }) async {
     try {
-      final response = await _client.get(
-        uri,
-        headers: {'Authorization': 'Bearer $token'},
-      );
-      if (response.statusCode != 200) {
-        throw StateError(
-          'Apple Music request failed (${response.statusCode}): ${response.body}',
-        );
-      }
-      final json = jsonDecode(response.body) as Map<String, dynamic>;
-      return _parseChartSongs(json);
-    } catch (error, stack) {
-      debugPrint('Apple Music fetchInitialCatalog error: $error\n$stack');
-      rethrow;
+      final result = invoke(method, args);
+      if (seconds == null) return await result;
+      return await result.timeout(Duration(seconds: seconds));
+    } on MissingPluginException {
+      throw const LibraryIssue('bridge');
+    } on PlatformException catch (error) {
+      throw LibraryIssue(error.code);
+    } on TimeoutException {
+      throw const LibraryIssue('timeout');
     }
   }
 
-  Future<List<SongModel>> _searchViaRest(String query) async {
-    final token = await _authService.getDeveloperToken();
-    final uri = Uri.https('api.music.apple.com', '/v1/catalog/us/search', {
-      'term': query,
-      'types': 'songs',
-      'limit': '25',
-    });
-    try {
-      final response = await _client.get(
-        uri,
-        headers: {'Authorization': 'Bearer $token'},
-      );
-      if (response.statusCode != 200) {
-        throw StateError(
-          'Apple Music search failed (${response.statusCode}): ${response.body}',
-        );
-      }
-      final json = jsonDecode(response.body) as Map<String, dynamic>;
-      return _parseSearchSongs(json);
-    } catch (error, stack) {
-      debugPrint('Apple Music search error: $error\n$stack');
-      rethrow;
-    }
-  }
-
-  List<SongModel> _parseChartSongs(Map<String, dynamic> json) {
-    final results = json['results'] as Map<String, dynamic>? ?? {};
-    final songs = results['songs'] as List<dynamic>? ?? const [];
-    final List<SongModel> output = [];
-    for (final entry in songs) {
-      final data =
-          (entry as Map<String, dynamic>)['data'] as List<dynamic>? ?? const [];
-      for (final song in data) {
-        final model = _mapSong(song as Map<String, dynamic>);
-        if (model != null) {
-          output.add(model);
-        }
-      }
-    }
-    return output;
-  }
-
-  List<SongModel> _parseSearchSongs(Map<String, dynamic> json) {
-    final results = json['results'] as Map<String, dynamic>? ?? {};
-    final songs = results['songs']?['data'] as List<dynamic>? ?? const [];
-    final List<SongModel> output = [];
-    for (final song in songs) {
-      final model = _mapSong(song as Map<String, dynamic>);
-      if (model != null) {
-        output.add(model);
-      }
-    }
-    return output;
-  }
-
-  SongModel? _mapSong(Map<String, dynamic> payload) {
-    final attributes = payload['attributes'] as Map<String, dynamic>? ?? {};
-    final name = attributes['name'] as String?;
-    final artist = attributes['artistName'] as String?;
-    final durationMs = attributes['durationInMillis'] as int?;
-    final previews = attributes['previews'] as List<dynamic>? ?? const [];
-    final previewUrl = previews.isNotEmpty
-        ? previews.first['url'] as String?
-        : null;
-    final id =
-        payload['id'] as String? ??
-        attributes['playParams']?['id'] as String? ??
-        name;
-    if (id == null || name == null || artist == null) {
-      return null;
-    }
-    return SongModel(
-      id: id,
-      title: name,
-      artist: artist,
-      durationSeconds: durationMs != null ? durationMs ~/ 1000 : 0,
-      previewUrl: previewUrl,
+  @override
+  Future<LibraryAccess> status() async {
+    if (!supported) throw const LibraryIssue('bridge');
+    final value = await _call('status', {});
+    return LibraryAccess.values.firstWhere(
+      (s) => s.name == value,
+      orElse: () => throw const LibraryIssue('bridge'),
     );
+  }
+
+  @override
+  Future<void> authorize() async {
+    if (!supported) throw const LibraryIssue('bridge');
+    if (kIsWeb) {
+      final token = await auth.developerToken();
+      await _call('configure', {'token': token}, seconds: 20);
+    }
+    final access = await _call('authorize', {}, seconds: 120);
+    if (!kIsWeb && access != 'authorized') {
+      throw LibraryIssue(access is String ? access : 'bridge');
+    }
+  }
+
+  String _label(Object? raw, String fallback) {
+    if (raw is! String || raw.trim().isEmpty) return fallback;
+    return raw.trim();
+  }
+
+  List<Entry> _tracks(List rows) {
+    final tracks = <Entry>[];
+    for (final m in rows) {
+      final seconds = m['seconds'];
+      if (seconds is! num ||
+          !seconds.isFinite ||
+          seconds.round() <= 0 ||
+          m['id'] is! String ||
+          (m['id'] as String).isEmpty) {
+        continue;
+      }
+      tracks.add(
+        Entry(
+          Song(
+            id: newId(),
+            title: _label(m['title'], 'Untitled'),
+            artist: _label(m['artist'], 'Unknown artist'),
+            album: m['album'] as String?,
+            source: source,
+            appleMusicId: m['id'],
+            duration: Duration(seconds: seconds.round()),
+          ),
+        ),
+      );
+    }
+    return tracks;
+  }
+
+  @override
+  Future<PickedSongs?> pick({required bool single}) async {
+    // A person may spend several minutes in the system picker.
+    final result = await _call('pick', {'single': single}, seconds: null);
+    if (result == null) return null;
+    final rows = result['tracks'] as List;
+    final tracks = _tracks(rows);
+    return (
+      tracks: tracks,
+      skipped: (result['skipped'] as int) + rows.length - tracks.length,
+    );
+  }
+
+  @override
+  Future<void> openSettings() async {
+    await _call('settings', {});
+  }
+
+  @override
+  Future<Uint8List?> artwork(String id) async =>
+      await _call('artwork', {'id': id}) as Uint8List?;
+
+  @override
+  Future<MusicPage> browse({
+    String query = '',
+    String? playlist,
+    int offset = 0,
+  }) async {
+    final result = await _call('browse', {
+      'query': query,
+      'playlist': playlist,
+      'offset': offset,
+    }, seconds: 30);
+    return (
+      tracks: _tracks(result['tracks'] as List),
+      playlists: [
+        for (final list in result['playlists'] as List)
+          (
+            id: list['id'] as String,
+            name: _label(list['name'], 'Untitled playlist'),
+          ),
+      ],
+      // Offset counts source rows, including entries filtered out above.
+      nextOffset: result['more'] == true ? offset + (kIsWeb ? 25 : 50) : null,
+    );
+  }
+
+  @override
+  Future<bool> available(Entry e) async =>
+      supported &&
+      e.song.source == source &&
+      e.song.appleMusicId != null &&
+      await _call('available', {'id': e.song.appleMusicId}) == true;
+  @override
+  Future<void> load(Entry e) async {
+    if (e.song.source != source || e.song.appleMusicId == null) {
+      throw const LibraryIssue('missing');
+    }
+    await _call('load', {'id': e.song.appleMusicId}, seconds: 30);
+  }
+
+  @override
+  Future<void> play() async {
+    await _call('play', {});
+  }
+
+  @override
+  Future<void> pause() async {
+    await _call('pause', {});
+  }
+
+  @override
+  Future<void> stop() async {
+    await _call('stop', {});
+  }
+
+  @override
+  Future<void> seek(Duration time) async {
+    await _call('seek', {'seconds': time.inMilliseconds / 1000});
+  }
+
+  @override
+  Future<PositionSample> position() async {
+    final m = await _call('position', {}, seconds: 4);
+    return (
+      position: Duration(milliseconds: ((m['seconds'] as num) * 1000).round()),
+      playing: m['playing'] == true,
+      ended: m['ended'] == true,
+    );
+  }
+
+  @override
+  Future<void> keepAwake(bool active) async {
+    if (kIsWeb || supported) await _call('awake', {'active': active});
   }
 }

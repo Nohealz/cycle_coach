@@ -1,0 +1,350 @@
+import 'package:flutter/material.dart';
+import 'package:cycle_coach/features/classes/domain/ride.dart';
+import 'package:cycle_coach/shared/models/cue_card.dart';
+import 'package:cycle_coach/shared/services/audio_player_service.dart';
+import 'package:cycle_coach/shared/theme/app_theme.dart';
+import 'package:cycle_coach/shared/utils/formatting.dart';
+
+/// Seek on release only. Do not enqueue platform calls on every pointer event.
+class Transport extends StatefulWidget {
+  const Transport(this.player, {super.key, this.mark});
+  final RidePlayer player;
+  final VoidCallback? mark;
+  @override
+  State<Transport> createState() => _TransportState();
+}
+
+class _TransportState extends State<Transport> {
+  double? dragging;
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.player;
+    final max = p.length.inMilliseconds.toDouble();
+    final disabled = p.busy || max <= 0;
+    final narrow = MediaQuery.sizeOf(context).width < 355 && p.queue.length > 1;
+    final ms = (dragging ?? p.position.inMilliseconds.toDouble()).clamp(
+      0.0,
+      max > 0 ? max : 1.0,
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (p.error != null)
+          Text(
+            p.error!,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.error,
+              fontSize: 13,
+            ),
+          ),
+        Row(
+          children: [
+            Text(
+              durationToMMSS(Duration(milliseconds: ms.round())),
+              style: digits,
+            ),
+            Expanded(
+              child: Slider(
+                value: ms,
+                max: max > 0 ? max : 1.0,
+                onChanged: disabled
+                    ? null
+                    : (v) => setState(() => dragging = v),
+                onChangeEnd: (v) {
+                  setState(() => dragging = null);
+                  p.seek(Duration(milliseconds: v.round()));
+                },
+              ),
+            ),
+            Text(
+              durationToMMSS(p.length),
+              style: digits.copyWith(color: muted),
+            ),
+          ],
+        ),
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 3,
+          runSpacing: 6,
+          children: [
+            if (p.queue.length > 1)
+              IconButton(
+                tooltip: 'Previous track',
+                onPressed: p.busy || p.index == 0
+                    ? null
+                    : () => p.select(p.index - 1, continuePlaying: p.playing),
+                icon: const Icon(Icons.skip_previous_rounded),
+              ),
+            IconButton(
+              tooltip: 'Back 10 seconds',
+              onPressed: disabled
+                  ? null
+                  : () => p.seek(p.position - const Duration(seconds: 10)),
+              icon: const Icon(Icons.replay_10_rounded),
+            ),
+            FilledButton.icon(
+              onPressed: disabled ? null : p.toggle,
+              style: FilledButton.styleFrom(
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
+              ),
+              icon: narrow
+                  ? null
+                  : p.busy
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(p.playing ? Icons.pause : Icons.play_arrow),
+              label: Text(
+                p.playing
+                    ? 'Pause'
+                    : p.finished
+                    ? 'Replay'
+                    : 'Play',
+              ),
+            ),
+            IconButton(
+              tooltip: 'Forward 10 seconds',
+              onPressed: disabled
+                  ? null
+                  : () => p.seek(p.position + const Duration(seconds: 10)),
+              icon: const Icon(Icons.forward_10_rounded),
+            ),
+            if (p.queue.length > 1)
+              IconButton(
+                tooltip: 'Next track',
+                onPressed: p.busy || p.index + 1 >= p.queue.length
+                    ? null
+                    : () => p.select(p.index + 1, continuePlaying: p.playing),
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+          ],
+        ),
+        if (widget.mark != null)
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton(
+                onPressed: disabled
+                    ? null
+                    : () => p.seek(p.position - const Duration(seconds: 5)),
+                child: const Text('−5s'),
+              ),
+              TextButton.icon(
+                onPressed: disabled ? null : widget.mark,
+                icon: const Icon(Icons.add),
+                label: const Text('Mark cue'),
+              ),
+              TextButton(
+                onPressed: disabled
+                    ? null
+                    : () => p.seek(p.position + const Duration(seconds: 5)),
+                child: const Text('+5s'),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+Future<CueCard?> cueForm(
+  BuildContext context,
+  Entry entry,
+  Duration position, {
+  CueCard? cue,
+}) => showDialog<CueCard>(
+  context: context,
+  builder: (_) => _CueForm(entry, position, cue),
+);
+
+class _CueForm extends StatefulWidget {
+  const _CueForm(this.entry, this.position, this.cue);
+  final Entry entry;
+  final Duration position;
+  final CueCard? cue;
+  @override
+  State<_CueForm> createState() => _FormState();
+}
+
+class _FormState extends State<_CueForm> {
+  late final title = TextEditingController(text: widget.cue?.title);
+  late final time = TextEditingController(
+    text: durationToMMSS(widget.cue?.offset ?? widget.position),
+  );
+  String? error;
+  @override
+  void dispose() {
+    title.dispose();
+    time.dispose();
+    super.dispose();
+  }
+
+  void save() {
+    final offset = parseDurationFromMMSS(time.text);
+    if (title.text.trim().isEmpty) {
+      setState(() => error = 'Enter a cue.');
+      return;
+    }
+    if (offset == null || offset >= widget.entry.song.duration) {
+      setState(() => error = 'Use mm:ss within the track.');
+      return;
+    }
+    if (widget.entry.cues.any(
+      (c) => c.id != widget.cue?.id && c.offset == offset,
+    )) {
+      setState(() => error = 'A cue already starts at this time.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      widget.cue?.copyWith(title: title.text.trim(), offset: offset) ??
+          CueCard(id: newId(), title: title.text.trim(), offset: offset),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.cue == null ? 'Add cue' : 'Edit cue'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: title,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(labelText: 'Cue'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: time,
+          decoration: const InputDecoration(labelText: 'Time (mm:ss)'),
+          onSubmitted: (_) => save(),
+        ),
+        if (error != null)
+          Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: save, child: const Text('Save')),
+    ],
+  );
+}
+
+class CueEditor extends StatefulWidget {
+  const CueEditor({super.key, required this.player});
+  final RidePlayer player;
+  @override
+  State<CueEditor> createState() => _CueEditorState();
+}
+
+class _CueEditorState extends State<CueEditor> with WidgetsBindingObserver {
+  RidePlayer get p => widget.player;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    p.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      p.interrupt();
+    }
+  }
+
+  Future<void> edit([CueCard? existing]) async {
+    final result = await cueForm(context, p.entry, p.position, cue: existing);
+    if (result != null && mounted) {
+      p.updateEntry(
+        p.entry.withCues([
+          for (final c in p.entry.cues)
+            if (c.id != result.id) c,
+          result,
+        ]),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: p,
+    builder: (context, _) => Scaffold(
+      appBar: AppBar(
+        leading: BackButton(onPressed: () => Navigator.pop(context, p.entry)),
+        title: const Text('Track cues'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, p.entry),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+      body: PageBody(
+        child: ListView(
+          padding: const EdgeInsets.all(18),
+          children: [
+            Text(p.entry.song.title, style: heading),
+            if (!p.demo)
+              Text(p.entry.song.artist, style: const TextStyle(color: muted)),
+            const SizedBox(height: 12),
+            if (p.demo)
+              const Text('Silent rehearsal', style: TextStyle(color: aqua)),
+            Transport(p, mark: edit),
+            const Divider(),
+            if (p.entry.cues.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Text(
+                  'Seek to a point in the track and tap Mark cue.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            for (final c in p.entry.cues)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                onTap: () => p.seek(c.offset),
+                title: Text(c.title),
+                subtitle: Text(durationToMMSS(c.offset), style: digits),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Edit cue',
+                      onPressed: () => edit(c),
+                      icon: const Icon(Icons.edit_outlined),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete cue',
+                      onPressed: () => p.updateEntry(
+                        p.entry.withCues([...p.entry.cues]..remove(c)),
+                      ),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

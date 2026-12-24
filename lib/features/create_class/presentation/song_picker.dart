@@ -1,0 +1,555 @@
+import 'dart:async';
+import 'package:flutter/cupertino.dart'
+    show CupertinoSearchTextField, CupertinoSlidingSegmentedControl;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:cycle_coach/features/classes/domain/ride.dart';
+import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
+import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
+import 'package:cycle_coach/shared/music/connectors/web_upload_connector.dart';
+import 'package:cycle_coach/shared/theme/app_theme.dart';
+import 'package:cycle_coach/shared/utils/formatting.dart';
+import 'music_tile.dart';
+
+class SongPicker extends ConsumerStatefulWidget {
+  const SongPicker({super.key, this.single = false});
+  final bool single;
+  @override
+  ConsumerState<SongPicker> createState() => _PickerState();
+}
+
+typedef _Playlist = ({String id, String name});
+
+class _PickerState extends ConsumerState<SongPicker>
+    with WidgetsBindingObserver {
+  late final MusicConnector music = ref.read(musicProvider);
+  final search = TextEditingController();
+  final scroll = ScrollController();
+  final selected = <String, Entry>{};
+  final demoTracksList = demoTracks();
+  List<Entry> tracks = [];
+  List<_Playlist> playlists = [];
+  _Playlist? playlist;
+  LibraryAccess access = LibraryAccess.undetermined;
+  String? error;
+  bool demo = false, showLists = false, busy = false, picking = false;
+  int generation = 0;
+  int? nextOffset;
+  Timer? debounce;
+
+  bool get preview => music.source == 'preview';
+  bool get connected => access == LibraryAccess.authorized;
+  String keyOf(Entry e) =>
+      '${e.song.source}/${e.song.appleMusicId ?? e.song.title}';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    demo = !music.supported;
+    if (!demo) connect();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        music.device != null &&
+        !demo &&
+        !busy &&
+        !picking) {
+      connect();
+    }
+  }
+
+  @override
+  void dispose() {
+    generation++;
+    WidgetsBinding.instance.removeObserver(this);
+    debounce?.cancel();
+    scroll.dispose();
+    search.dispose();
+    super.dispose();
+  }
+
+  void updateAccess(LibraryAccess status) {
+    access = status;
+    if (connected) return;
+    tracks = [];
+    playlists = [];
+    playlist = null;
+    nextOffset = null;
+    showLists = false;
+    search.clear();
+    selected.removeWhere((_, entry) => entry.song.source == music.source);
+  }
+
+  void failure(Object issue) {
+    final code = issue is LibraryIssue ? issue.code : '';
+    setState(() {
+      busy = false;
+      if (code == 'restricted' || code == 'denied' || code == 'undetermined') {
+        updateAccess(LibraryAccess.values.byName(code));
+        error = null;
+      } else {
+        error = issue is LibraryIssue
+            ? issue.message
+            : 'Could not load your library. Check your connection and retry.';
+      }
+    });
+  }
+
+  Future<void> connect({bool request = false}) async {
+    final current = ++generation;
+    debounce?.cancel();
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (request) await music.authorize();
+      final status = request ? LibraryAccess.authorized : await music.status();
+      if (!mounted || current != generation) return;
+      setState(() {
+        updateAccess(status);
+        busy = false;
+      });
+      if (connected) await load();
+    } catch (e) {
+      if (mounted && current == generation) failure(e);
+    }
+  }
+
+  void resetScroll() {
+    if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  Future<void> load({bool append = false, bool all = false}) async {
+    debounce?.cancel();
+    final current = ++generation;
+    final term = search.text.trim();
+    if (!append) resetScroll();
+    setState(() {
+      busy = true;
+      error = null;
+      if (!append) {
+        tracks = [];
+        nextOffset = null;
+      }
+    });
+    try {
+      do {
+        final offset = nextOffset ?? 0;
+        final page = await music.browse(
+          query: term,
+          playlist: playlist?.id,
+          offset: offset,
+        );
+        if (!mounted || current != generation) return;
+        if (page.nextOffset != null && page.nextOffset! <= offset) {
+          throw const LibraryIssue('pagination');
+        }
+        setState(() {
+          if (offset == 0 && playlist == null && term.isEmpty) {
+            playlists = page.playlists;
+          }
+          tracks = [...tracks, ...page.tracks];
+          nextOffset = page.nextOffset;
+        });
+      } while (all && nextOffset != null);
+      setState(() {
+        if (all) {
+          for (final e in tracks) {
+            selected.putIfAbsent(keyOf(e), () => e);
+          }
+        }
+        busy = false;
+      });
+    } catch (e) {
+      if (mounted && current == generation) failure(e);
+    }
+  }
+
+  void searchChanged(String input) {
+    debounce?.cancel();
+    generation++;
+    setState(() {
+      playlist = null;
+      showLists = false;
+      nextOffset = null;
+      tracks = [];
+      busy = true;
+      error = null;
+    });
+    debounce = Timer(const Duration(milliseconds: 320), load);
+  }
+
+  void navigate({bool lists = false, _Playlist? open}) {
+    debounce?.cancel();
+    generation++;
+    resetScroll();
+    search.clear();
+    setState(() {
+      showLists = lists;
+      playlist = open;
+      busy = false;
+      error = null;
+    });
+    if (!lists || playlists.isEmpty) load();
+  }
+
+  void switchSource() {
+    generation++;
+    debounce?.cancel();
+    resetScroll();
+    search.clear();
+    setState(() {
+      demo = !demo;
+      playlist = null;
+      showLists = false;
+      error = null;
+      busy = false;
+    });
+    if (!demo) connect();
+  }
+
+  void toggle(Entry e) {
+    if (widget.single) {
+      Navigator.pop(context, [e]);
+      return;
+    }
+    setState(() {
+      if (selected.remove(keyOf(e)) == null) selected[keyOf(e)] = e;
+    });
+  }
+
+  Future<void> nativePicker() async {
+    if (picking) return;
+    setState(() => picking = true);
+    try {
+      final picked = await music.device!.pick(single: widget.single);
+      if (!mounted || picked == null) return;
+      if (picked.skipped > 0) {
+        notice(
+          context,
+          'Skipped ${picked.skipped} unavailable selections. Choose songs with a duration.',
+        );
+      }
+      if (widget.single && picked.tracks.isNotEmpty) {
+        toggle(picked.tracks.first);
+        return;
+      }
+      setState(() {
+        for (final e in picked.tracks) {
+          selected.putIfAbsent(keyOf(e), () => e);
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      if (e is LibraryIssue &&
+          ['denied', 'restricted', 'undetermined'].contains(e.code)) {
+        failure(e);
+      } else {
+        notice(
+          context,
+          'Could not open the iPhone picker. Use Songs or Playlists below.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
+  }
+
+  Future<void> settings() async {
+    try {
+      await music.device!.openSettings();
+    } catch (_) {
+      if (mounted) {
+        notice(context, 'Open Settings and find Cycle Coach under Apps.');
+      }
+    }
+  }
+
+  Widget connection() {
+    final denied = access == LibraryAccess.denied;
+    final restricted = access == LibraryAccess.restricted;
+    final canOpen = denied && music.device != null;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      children: [
+        const Align(alignment: Alignment.centerLeft, child: MusicBadge()),
+        const SizedBox(height: 20),
+        Text(
+          restricted
+              ? 'Music access restricted'
+              : denied
+              ? 'Library access is off'
+              : preview
+              ? 'Try the music library'
+              : 'Connect Apple Music',
+          style: heading.copyWith(fontSize: 28),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          restricted
+              ? 'This device limits music access. You can still rehearse with demo tracks.'
+              : denied
+              ? (preview
+                    ? 'Turn on Silent library in the preview controls, then retry.'
+                    : 'Allow Media & Apple Music for Cycle Coach in Settings, then return here.')
+              : preview
+              ? 'Browse 30 fictional songs and 4 playlists. This preview is silent and never contacts Apple.'
+              : 'Choose songs and playlists saved in your Music library. Cycle Coach uses your permission to play them alongside your cues.',
+          style: const TextStyle(color: muted, fontSize: 16, height: 1.45),
+        ),
+        const SizedBox(height: 24),
+        if (error != null)
+          Text(error!, style: const TextStyle(color: Colors.amber)),
+        if (busy)
+          const Center(child: CircularProgressIndicator())
+        else if (!restricted)
+          FilledButton(
+            onPressed: canOpen ? settings : () => connect(request: true),
+            child: Text(
+              canOpen
+                  ? 'Open Settings'
+                  : denied || error != null
+                  ? 'Retry'
+                  : preview
+                  ? 'Open test library'
+                  : 'Connect',
+            ),
+          ),
+        if (canOpen || restricted)
+          TextButton(
+            onPressed: () => connect(),
+            child: const Text('Check access'),
+          ),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: switchSource,
+          child: const Text('Use silent demo tracks'),
+        ),
+      ],
+    );
+  }
+
+  Widget song(Entry entry) => MusicTile(
+    key: ValueKey(entry.song.id),
+    entry: entry,
+    device: demo ? null : music.device,
+    selected: selected.containsKey(keyOf(entry)),
+    single: widget.single,
+    onTap: () => toggle(entry),
+  );
+
+  Widget browser() {
+    final allSelected =
+        nextOffset == null &&
+        tracks.isNotEmpty &&
+        tracks.every((e) => selected.containsKey(keyOf(e)));
+    return ListView(
+      controller: scroll,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      children: [
+        if (demo) ...[
+          const Text(
+            'Silent tracks for practicing cues and timing.',
+            style: TextStyle(color: muted),
+          ),
+          const SizedBox(height: 12),
+          for (final e in demoTracksList) song(e),
+        ] else ...[
+          Row(
+            children: [
+              const Icon(Icons.check_circle, color: aqua, size: 16),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  preview ? 'Test library  ·  Silent' : 'Library connected',
+                  style: const TextStyle(color: aqua),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Refresh library',
+                onPressed: busy ? null : () => connect(),
+                icon: const Icon(Icons.refresh, size: 21),
+              ),
+            ],
+          ),
+          if (music.device != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OutlinedButton.icon(
+                onPressed: picking ? null : nativePicker,
+                icon: const Icon(Icons.library_music_outlined),
+                label: const Text('Open iPhone music picker'),
+              ),
+            ),
+          CupertinoSearchTextField(
+            controller: search,
+            placeholder: 'Search your library',
+            backgroundColor: panel,
+            itemColor: muted,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+            padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
+            onChanged: searchChanged,
+            onSubmitted: (_) => load(),
+          ),
+          const SizedBox(height: 14),
+          CupertinoSlidingSegmentedControl<bool>(
+            groupValue: showLists || playlist != null,
+            thumbColor: line,
+            backgroundColor: panel,
+            children: const {false: Text('Songs'), true: Text('Playlists')},
+            onValueChanged: (v) => navigate(lists: v == true),
+          ),
+          const SizedBox(height: 10),
+          if (playlist != null) ...[
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'All playlists',
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: () => navigate(lists: true),
+                ),
+                Expanded(
+                  child: Text(
+                    playlist!.name,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (!widget.single && tracks.isNotEmpty)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () {
+                            if (allSelected) {
+                              setState(() {
+                                for (final e in tracks) {
+                                  selected.remove(keyOf(e));
+                                }
+                              });
+                            } else if (nextOffset == null) {
+                              setState(() {
+                                for (final e in tracks) {
+                                  selected.putIfAbsent(keyOf(e), () => e);
+                                }
+                              });
+                            } else {
+                              load(append: true, all: true);
+                            }
+                          },
+                    child: Text(allSelected ? 'Deselect all' : 'Select all'),
+                  ),
+              ],
+            ),
+          ],
+          if (error != null) ...[
+            Text(error!, style: const TextStyle(color: Colors.amber)),
+            TextButton(
+              onPressed: () => load(append: nextOffset != null),
+              child: const Text('Retry'),
+            ),
+          ],
+          if (showLists) ...[
+            for (final list in playlists)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                minTileHeight: 62,
+                leading: MusicBadge(
+                  small: true,
+                  playlist: true,
+                  seed: list.name.codeUnits.fold<int>(0, (a, b) => a + b),
+                ),
+                title: Text(list.name),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => navigate(open: list),
+              ),
+          ] else ...[
+            for (final e in tracks) song(e),
+          ],
+          if (busy)
+            const LinearProgressIndicator()
+          else if (error == null && !showLists && nextOffset != null)
+            TextButton(
+              onPressed: () => load(append: true),
+              child: const Text('Load more'),
+            )
+          else if (error == null &&
+              (showLists ? playlists.isEmpty : tracks.isEmpty))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 22),
+              child: Text(
+                showLists
+                    ? 'No saved playlists. Create one in Music, then refresh.'
+                    : search.text.trim().isNotEmpty
+                    ? 'No matching songs in your library.'
+                    : playlist != null
+                    ? 'No playable songs in this playlist.'
+                    : 'Add songs to your library in Music, then refresh.',
+                style: const TextStyle(color: muted),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = demo
+        ? 'Demo tracks'
+        : connected
+        ? (preview ? 'Test library' : 'Apple Music')
+        : 'Add songs';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.single ? 'Replace track' : name),
+        actions: [
+          if (music.supported && (demo || connected))
+            TextButton(
+              onPressed: switchSource,
+              child: Text(demo ? 'Library' : 'Demo'),
+            ),
+        ],
+      ),
+      bottomNavigationBar: selected.isEmpty
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        durationToMMSS(Ride.totalTime(selected.values)),
+                        style: digits.copyWith(
+                          color: aqua,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(selected.clear),
+                      child: const Text('Clear'),
+                    ),
+                    FilledButton(
+                      onPressed: () =>
+                          Navigator.pop(context, selected.values.toList()),
+                      child: Text('Add (${selected.length})'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      body: PageBody(
+        width: 620,
+        child: demo || connected ? browser() : connection(),
+      ),
+    );
+  }
+}

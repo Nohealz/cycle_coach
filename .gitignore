@@ -47,3 +47,10 @@ app.*.map.json
 # Server artifacts
 /server/node_modules/
 /server/.env
+# Local signing material and web service configuration
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*
+!.env.example

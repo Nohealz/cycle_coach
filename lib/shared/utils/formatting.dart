@@ -1,3 +1,6 @@
+String trackCount(int count) => count == 1 ? '1 track' : '$count tracks';
+String cueCount(int count) => count == 1 ? '1 cue' : '$count cues';
+
 String durationToMMSS(Duration duration) {
   final positive = duration.isNegative ? Duration.zero : duration;
   final totalSeconds = positive.inSeconds;

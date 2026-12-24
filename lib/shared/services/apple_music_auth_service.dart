@@ -1,78 +1,33 @@
 import 'dart:convert';
-
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
-/// URL for the backend service that mints Apple Music developer tokens.
-const String _tokenEndpoint = String.fromEnvironment(
-  'APPLE_MUSIC_TOKEN_URL',
-  defaultValue: '',
-);
+const tokenEndpoint = String.fromEnvironment('APPLE_MUSIC_TOKEN_URL');
 
 class AppleMusicAuthService {
-  AppleMusicAuthService({http.Client? httpClient}) : _client = httpClient ?? http.Client();
-
-  final http.Client _client;
-  static const MethodChannel _channel = MethodChannel('cycle_coach/apple_music');
-
-  String? _developerToken;
-  DateTime? _developerTokenExpiry;
-
-  Future<void> ensureAuthorized() async {
-    await getDeveloperToken();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-      await _requestUserToken(_developerToken!);
+  final http.Client client;
+  AppleMusicAuthService(this.client);
+  String? _token;
+  DateTime? _expiry;
+  Future<String> developerToken() async {
+    if (_token != null &&
+        (_expiry?.isAfter(DateTime.now().add(const Duration(minutes: 5))) ??
+            false)) {
+      return _token!;
     }
-  }
-
-  Future<String> getDeveloperToken() async {
-    if (_developerToken != null &&
-        _developerTokenExpiry != null &&
-        _developerTokenExpiry!.isAfter(DateTime.now().add(const Duration(minutes: 5)))) {
-      return _developerToken!;
+    final url = Uri.tryParse(tokenEndpoint);
+    if (url == null || url.scheme != 'https' || url.host.isEmpty) {
+      throw StateError('Web Apple Music needs an HTTPS token service.');
     }
-    _developerToken = await _fetchDeveloperToken();
-    return _developerToken!;
-  }
-
-  Future<String> _fetchDeveloperToken() async {
-    if (_tokenEndpoint.isEmpty) {
-      throw StateError('APPLE_MUSIC_TOKEN_URL is not configured.');
+    final result = await client.post(url).timeout(const Duration(seconds: 45));
+    if (result.statusCode != 200) {
+      throw StateError('Apple Music service is unavailable.');
     }
-    final response = await _client.post(Uri.parse(_tokenEndpoint));
-    if (response.statusCode != 200) {
-      throw StateError('Failed to fetch Apple Music token (${response.statusCode})');
-    }
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    final token = body['token'] as String?;
+    final data = jsonDecode(result.body);
+    final token = data['token'] as String?;
     if (token == null || token.isEmpty) {
-      throw StateError('Apple Music token payload missing "token".');
+      throw StateError('Missing developer token.');
     }
-    final expiresAtString = body['expiresAt'] as String?;
-    if (expiresAtString != null) {
-      _developerTokenExpiry = DateTime.tryParse(expiresAtString);
-    }
-    return token;
-  }
-
-  Future<void> _requestUserToken(String developerToken) async {
-    if (kIsWeb) {
-      return;
-    }
-    await _channel.invokeMethod<String>('requestUserToken', {
-      'developerToken': developerToken,
-    });
-  }
-
-  Future<void> dispose() async {
-    _client.close();
+    _expiry = DateTime.tryParse(data['expiresAt'] ?? '');
+    return _token = token;
   }
 }
-
-final appleMusicAuthServiceProvider = Provider<AppleMusicAuthService>((ref) {
-  final service = AppleMusicAuthService();
-  ref.onDispose(service.dispose);
-  return service;
-});

@@ -1,6 +1,6 @@
 # Apple Music Token Service
 
-Minimal Express server that signs Apple Music developer tokens so the Cycle Coach app can talk to MusicKit without bundling private keys in the mobile build.
+Minimal Express server that signs Apple Music developer tokens for the optional web MusicKit connection. The native iPhone library player works independently. Leave APPLE_MUSIC_TOKEN_URL unset when web playback is disabled.
 
 ## Setup
 
@@ -26,4 +26,4 @@ Any Node host works. For Render:
 - Root Directory: `server`
 - Build Command: `npm install`
 - Start Command: `npm start`
-- Environment variables: `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID`, `APPLE_MUSIC_PRIVATE_KEY`, optional `APPLE_MUSIC_TOKEN_TTL_SECONDS`, optional `CORS_ORIGIN`.
+- Environment variables: `APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID`, `APPLE_MUSIC_PRIVATE_KEY`, optional `APPLE_MUSIC_TOKEN_TTL_SECONDS`, `CORS_ORIGIN` set to the exact web origin. Keep the private key in host secrets only.

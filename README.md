@@ -1,16 +1,54 @@
-# cycle_coach
+# Cycle Coach
 
-A new Flutter project.
+Build an indoor cycling class, place timed coaching cues and rehearse or teach from your phone.
 
-## Getting Started
+## Try it
 
-This project is a starting point for a Flutter application.
+Use **Try sample class** on a fresh installation for a 13-minute silent ride. The sample saves locally. Use **Create Class** to start a new ride. **Classes** holds saved rides, duplication, editing and backup.
 
-A few resources to get you started if this is your first Flutter project:
+### Add music on iPhone
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+1. Tap **Create Class → Add Song → Connect**. Allow access to Media & Apple Music. If you previously denied access, tap **Open Settings**, allow access and return to the app. **Use silent demo tracks** works without permission.
+2. Search **Songs** by title, artist or album, open **Playlists**, or choose **Open iPhone music picker** to browse with [Apple's picker](https://developer.apple.com/documentation/mediaplayer/displaying-a-media-picker-from-your-app). To find a song outside your library, add it in Music, then refresh Cycle Coach.
+3. Tap songs in the order you want or choose **Select all** in a playlist. The selection count and duration follow you across searches. Each song is selected once. Tap **Add** with the count to insert the tracks. For repeats, copy a song in the editor.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+The native connection uses the iPhone's authorized Music library. It needs no MusicKit web token. Cloud tracks depend on the signed-in account and connectivity. Check each track before class. The library browser follows familiar [djay browsing patterns](https://help.algoriddim.com/user-manual/djay-ios/music-library/navigating), with artwork, search and a source switch. Spotify and file uploads are unsupported.
+
+Use the track menu to copy once, replace or remove a song. Drag the handle to reorder. Open the cue editor, seek to a position and tap **Mark cue**. Save the class to commit draft changes. In the player, the checklist button checks track references before playback. Choosing another section pauses. Next and Previous continue if the class was playing. The player advances through Pre, Workout and Post. Backgrounding pauses the session.
+
+## Local iPhone preview on Windows
+
+Run `python tool/phone_preview.py` to open [the phone preview](http://127.0.0.1:8743/). It builds on first use, then reuses the compiled version. Keep the terminal open. This uses Python 3 and Flutter, with no Apple login, network music requests or iOS build.
+
+- Start **Try sample class**, press **Play** and switch from **1×** to **4×** or **12×** to rehearse cue transitions. At 12× the 13-minute sample lasts about 65 seconds.
+- In **Create Class → Add Song → Open test library**, browse 30 fictional tracks and four playlists. Choose **Morning Arc**, then **Playlists → Climbs & endurance → Select all**. Look for **Add (8)** and 41:16. Search for “ridge” to check that the song stays checked. Turn off **Silent library** and refresh the library to try denied access. Turn it back on and retry.
+- Tap the current model to choose from nine sizes and use **Rotate** to change orientation without leaving a draft. The default is 402 × 874 points. The preview approximates safe areas and uses Flutter's iOS theme. See [iPhone sizes in points](https://useyourloaf.com/blog/iphone-17-screen-sizes/), [Apple's 18 Pro specifications](https://www.apple.com/iphone-18-pro/specs/) and [Duo measurements](https://randyventures.com/blog/iphone-duo-screen-sizes-and-layout-notes-for-developers/). Native permissions, Apple's picker, audio, routing, background behavior and touch input need a physical device.
+- Edit with `python tool/phone_preview.py --live` to launch [Flutter hot reload in Chrome](https://docs.flutter.dev/platform-integration/web/building) on port 8744. Press `r` after editing Dart and `q` to exit. Refresh the regular preview with `python tool/phone_preview.py --build` and reload the tab.
+
+Each port and browser profile has its own saved classes. Use Classes → backup to move a plan. On your iPhone use **Replace track** to match fictional tracks with your own songs. The preview entry point is `lib/main_preview.dart`. Keep Codemagic and regular web builds on `lib/main.dart`.
+
+## Development
+
+The local verification setup used Flutter 3.38.0-0.2.pre with Dart 3.10 beta on Windows and Node 24. Use a compatible Flutter SDK with Dart 3.9.2 or newer and the checked-in lockfile. For Codemagic, use a stable Flutter release with [UIScene and the implicit engine delegate](https://docs.flutter.dev/release/breaking-changes/uiscenedelegate), preferably 3.41 or newer. Run from this directory.
+
+```sh
+flutter pub get --enforce-lockfile
+flutter analyze --no-pub
+flutter test --no-pub
+node --test test/music_kit_helper.test.cjs
+flutter run -d chrome
+```
+
+The widget tests use mock preferences, simulated music and the Flutter SDK fonts. Set FLUTTER_ROOT to the SDK directory if your runner does not set it. Run the [iPhone release checklist](docs/testflight.md) for verification and signing.
+
+## Data and recovery
+
+Saved classes are local to the device or browser profile. There is no account sync. In **Classes**, tap the backup icon, copy the JSON and save it in a private text file. Paste that text in the same screen to restore independent copies. Audio and developer credentials are excluded. IDs from other devices or providers can require **Replace track**.
+
+The first load converts legacy classes, songs and cues into a single versioned snapshot. The three original storage keys remain untouched. Each placement owns its cues. Older catalog preview links are retired. Reconnect old tracks with **Replace track**. The app blocks writes when loading fails. Preserve the app data when investigating a load failure.
+
+## Web
+
+`flutter build web --release` creates the silent demo by default. To enable the web music picker, configure the [token service](server/README.md), then use `--dart-define=APPLE_MUSIC_TOKEN_URL=https://your-host/v1/apple-music/token`. Set the same environment variable in Netlify. Match the exact origin in `web/_headers` and restrict CORS to the web app's origin. Check the deployed headers, sign-in popup, user library access, queue and playback clock in staging. No browser session or developer token is required by the tests.
+
+The browser bridge uses MusicKit JS and requests the authorized user's library only. The native player uses [Apple MediaPlayer](https://developer.apple.com/documentation/mediaplayer/mpmusicplayercontroller). The availability check verifies references and permission. Cloud availability, subscription and audio routing still need an actual rehearsal.

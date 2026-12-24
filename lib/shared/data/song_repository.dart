@@ -1,80 +1,59 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/legacy.dart';
+import 'package:cycle_coach/features/classes/domain/ride.dart';
+import '../music/connectors/music_connector.dart';
 
-import '../models/song.dart';
-import '../music/connector.dart';
-import '../music/connectors/connector_registry.dart';
-import '../services/local_storage_service.dart';
-import 'song_model.dart';
-
-class SongRepository extends StateNotifier<Map<String, Song>> {
-  SongRepository(this._ref) : super(const {}) {
-    _hydrate();
+bool isDemo(Entry e) => e.song.source == 'demo';
+String? trackProblem(Entry entry, MusicConnector music) {
+  final s = entry.song;
+  if (s.duration <= Duration.zero) {
+    return 'Missing duration. Replace this track.';
   }
-
-  final Ref _ref;
-
-  LocalStorageService get _storage => _ref.read(localStorageServiceProvider);
-
-  Future<void> _hydrate() async {
-    final stored = await _storage.loadSongs();
-    if (stored.isNotEmpty) {
-      state = stored;
-    }
+  if (entry.cues.any((c) => c.offset >= s.duration)) {
+    return 'Cue outside track length';
   }
-
-  Future<void> _persist() async {
-    await _storage.saveSongs(state);
+  if (isDemo(entry)) return null;
+  if (s.source != music.source || s.appleMusicId == null) {
+    return 'Relink this track to your library';
   }
-
-  List<Song> list() => state.values.toList()
-    ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-
-  Song? getById(String id) => state[id];
-
-  Song? findByTitleArtist(String title, String artist) {
-    final normalizedTitle = title.trim().toLowerCase();
-    final normalizedArtist = artist.trim().toLowerCase();
-    for (final song in state.values) {
-      if (song.title.trim().toLowerCase() == normalizedTitle &&
-          song.artist.trim().toLowerCase() == normalizedArtist) {
-        return song;
-      }
-    }
-    return null;
-  }
-
-  void upsert(Song song) {
-    state = {
-      ...state,
-      song.id: song,
-    };
-    _persist();
-  }
-
-  void remove(String id) {
-    if (!state.containsKey(id)) {
-      return;
-    }
-    final next = Map<String, Song>.from(state)..remove(id);
-    state = next;
-    _persist();
-  }
+  if (!music.supported) return 'Apple Music is unavailable on this device';
+  return null;
 }
 
-final songRepositoryProvider =
-    StateNotifierProvider<SongRepository, Map<String, Song>>(
-  (Ref ref) => SongRepository(ref),
-);
-
-final songsProvider = Provider<List<Song>>((Ref ref) {
-  final map = ref.watch(songRepositoryProvider);
-  return map.values.toList()
-    ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-});
-
-final catalogProvider =
-    FutureProvider.family<List<SongModel>, ConnectorType>((ref, connector) {
-  final connectorInstance = ref.watch(musicConnectorProvider(connector));
-  return connectorInstance.fetchInitialCatalog();
-});
+Future<Map<String, String>> checkTracks(
+  Iterable<Entry> entries,
+  MusicConnector music,
+) async {
+  final problems = <String, String>{};
+  bool? authorized;
+  var accessProblem = 'Music library access required';
+  for (final e in entries) {
+    final issue = trackProblem(e, music);
+    if (issue != null) {
+      problems[e.song.id] = issue;
+      continue;
+    }
+    if (isDemo(e)) continue;
+    if (authorized == null) {
+      try {
+        await music.authorize();
+        authorized = true;
+      } catch (error) {
+        if (error is LibraryIssue) accessProblem = error.message;
+        authorized = false;
+      }
+    }
+    if (!authorized) {
+      problems[e.song.id] = accessProblem;
+      continue;
+    }
+    try {
+      if (!await music.available(e)) {
+        problems[e.song.id] = 'No longer in this library';
+      }
+    } on LibraryIssue catch (error) {
+      problems[e.song.id] = error.message;
+    } catch (_) {
+      problems[e.song.id] = 'Could not check availability';
+    }
+  }
+  return problems;
+}

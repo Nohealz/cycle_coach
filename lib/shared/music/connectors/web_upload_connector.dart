@@ -1,48 +1,21 @@
-import 'package:cycle_coach/shared/data/song_model.dart';
+import 'package:cycle_coach/features/classes/domain/ride.dart';
+import 'package:cycle_coach/shared/models/song.dart';
 
-import 'music_connector.dart';
-
-class WebUploadConnector extends MusicConnector {
-  const WebUploadConnector();
-
-  @override
-  String get name => 'Web Upload';
-
-  @override
-  bool get isSupported => true;
-
-  @override
-  Future<void> ensureAuthorized() async {
-    // No-op: all content is local.
-  }
-
-  @override
-  Future<List<SongModel>> fetchInitialCatalog() async {
-    return const [
-      SongModel(
-        id: 'wu_001',
-        title: 'Warmup Glide',
-        artist: 'CC Library',
-        durationSeconds: 150,
-        previewUrl:
-            'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+List<Entry> demoTracks() => [
+  for (final (title, length) in [
+    ('Warm-up', 150),
+    ('Cadence push', 210),
+    ('Rolling hills', 240),
+    ('Final climb', 195),
+    ('Cool down', 180),
+  ])
+    Entry(
+      Song(
+        id: newId(),
+        title: title,
+        artist: 'Silent rehearsal',
+        duration: Duration(seconds: length),
+        source: 'demo',
       ),
-      SongModel(
-        id: 'wu_002',
-        title: 'Cadence Push',
-        artist: 'CC Library',
-        durationSeconds: 210,
-        previewUrl:
-            'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
-      ),
-      SongModel(
-        id: 'wu_003',
-        title: 'Cool Down Echo',
-        artist: 'CC Library',
-        durationSeconds: 180,
-        previewUrl:
-            'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
-      ),
-    ];
-  }
-}
+    ),
+];

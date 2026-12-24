@@ -1,0 +1,206 @@
+import 'dart:convert';
+import 'package:uuid/uuid.dart';
+import 'package:cycle_coach/shared/models/song.dart';
+import 'package:cycle_coach/shared/models/cue_card.dart';
+import 'models/class_model.dart';
+import 'models/song_ref.dart';
+
+enum PlaylistKind { pre, workout, post }
+
+extension PlaylistLabel on PlaylistKind {
+  String get label => switch (this) {
+    PlaylistKind.pre => 'Pre',
+    PlaylistKind.workout => 'Workout',
+    PlaylistKind.post => 'Post',
+  };
+  String get title => this == PlaylistKind.workout ? label : '$label-Workout';
+}
+
+String newId() => const Uuid().v4();
+
+/// Song.id identifies this occurrence. appleMusicId is the provider's stable identifier.
+class Entry {
+  Entry(this.song, [Iterable<CueCard> cues = const []])
+    : cues = List.unmodifiable(
+        [...cues]..sort((a, b) => a.offset.compareTo(b.offset)),
+      );
+  final Song song;
+  final List<CueCard> cues;
+  Entry withCues(List<CueCard> value) => Entry(song, value);
+  Entry duplicate() => Entry(
+    song.copyWith(id: newId()),
+    cues.map((c) => c.copyWith(id: newId())),
+  );
+  Map<String, dynamic> toJson() => {
+    'song': song.toJson(),
+    'cues': cues.map((c) => c.toJson()).toList(),
+  };
+  factory Entry.fromJson(Map<String, dynamic> data) => Entry(
+    Song.fromJson(data['song']),
+    (data['cues'] as List).map((c) => CueCard.fromJson(c)),
+  );
+}
+
+class Ride {
+  Ride({
+    required this.id,
+    required this.name,
+    required this.updatedAt,
+    required this.createdAt,
+    required Map<PlaylistKind, List<Entry>> sections,
+    this.shufflePre = false,
+    this.shufflePost = false,
+  }) : sections = Map.unmodifiable({
+         for (final kind in PlaylistKind.values)
+           kind: List<Entry>.unmodifiable(sections[kind] ?? const []),
+       });
+  final String id, name;
+  final DateTime updatedAt, createdAt;
+  final Map<PlaylistKind, List<Entry>> sections;
+  final bool shufflePre, shufflePost;
+  Iterable<Entry> get entries => sections.values.expand((list) => list);
+  bool shuffled(PlaylistKind kind) => kind == PlaylistKind.pre
+      ? shufflePre
+      : kind == PlaylistKind.post && shufflePost;
+  Duration get duration => totalTime(entries);
+  static Duration totalTime(Iterable<Entry> list) =>
+      list.fold(Duration.zero, (d, e) => d + e.song.duration);
+  Ride duplicate(String title) => Ride(
+    id: newId(),
+    name: title,
+    createdAt: DateTime.now(),
+    updatedAt: DateTime.now(),
+    shufflePre: shufflePre,
+    shufflePost: shufflePost,
+    sections: sections.map(
+      (k, v) => MapEntry(k, v.map((e) => e.duplicate()).toList()),
+    ),
+  );
+  Ride replaceEntry(Entry entry) => Ride(
+    id: id,
+    name: name,
+    updatedAt: DateTime.now(),
+    createdAt: createdAt,
+    shufflePre: shufflePre,
+    shufflePost: shufflePost,
+    sections: sections.map(
+      (k, v) => MapEntry(k, [
+        for (final e in v)
+          if (e.song.id == entry.song.id) entry else e,
+      ]),
+    ),
+  );
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'createdAt': createdAt.toIso8601String(),
+    'updatedAt': updatedAt.toIso8601String(),
+    'shufflePre': shufflePre,
+    'shufflePost': shufflePost,
+    for (final kind in PlaylistKind.values)
+      kind.name: sections[kind]!.map((e) => e.toJson()).toList(),
+  };
+  factory Ride.fromJson(Map<String, dynamic> m) => Ride(
+    id: m['id'],
+    name: m['name'],
+    createdAt: DateTime.parse(m['createdAt']),
+    updatedAt: DateTime.parse(m['updatedAt']),
+    shufflePre: m['shufflePre'],
+    shufflePost: m['shufflePost'],
+    sections: {
+      for (final kind in PlaylistKind.values)
+        kind: (m[kind.name] as List).map((e) => Entry.fromJson(e)).toList(),
+    },
+  );
+}
+
+String encodeLibrary(List<Ride> rides) => jsonEncode({
+  'format': 'cycle-coach',
+  'version': 2,
+  'rides': rides.map((r) => r.toJson()).toList(),
+});
+
+List<Ride> decodeLibrary(String raw) {
+  final m = jsonDecode(raw);
+  if (m is! Map ||
+      m['version'] != 2 ||
+      m['format'] != 'cycle-coach' ||
+      m['rides'] is! List) {
+    throw const FormatException('Unsupported Cycle Coach backup.');
+  }
+  final rides = (m['rides'] as List).map((r) => Ride.fromJson(r)).toList();
+  final ids = <String>{};
+  for (final ride in rides) {
+    if (!ids.add(ride.id) ||
+        ride.id.isEmpty ||
+        ride.name.trim().isEmpty ||
+        ride.entries.isEmpty) {
+      throw const FormatException('Invalid class.');
+    }
+    for (final entry in ride.entries) {
+      final song = entry.song;
+      if (song.id.isEmpty ||
+          !ids.add(song.id) ||
+          song.title.trim().isEmpty ||
+          song.duration.isNegative) {
+        throw const FormatException('Invalid track.');
+      }
+      final cueIds = <String>{};
+      for (final c in entry.cues) {
+        if (!cueIds.add(c.id) ||
+            c.title.trim().isEmpty ||
+            c.offset.isNegative) {
+          throw const FormatException('Invalid cue.');
+        }
+      }
+    }
+  }
+  return List.unmodifiable(rides);
+}
+
+List<Ride> migrateLibrary(
+  List<ClassModel> classes,
+  Map<String, Song> songs,
+  Map<String, List<CueCard>> cues,
+) {
+  List<Entry> convert(List<SongRef> refs) {
+    final result = <Entry>[];
+    for (final ref in [
+      ...refs,
+    ]..sort((a, b) => a.orderIndex.compareTo(b.orderIndex))) {
+      final song =
+          songs[ref.songId] ??
+          Song(
+            id: ref.songId,
+            title: 'Missing track',
+            artist: 'Relink in editor',
+            duration: Duration.zero,
+            source: 'missing',
+          );
+      result.add(
+        Entry(
+          song.copyWith(previewUrl: null),
+          cues[ref.songId] ?? const [],
+        ).duplicate(),
+      );
+    }
+    return result;
+  }
+
+  return [
+    for (final c in classes)
+      Ride(
+        id: c.id,
+        name: c.name,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+        shufflePre: c.shufflePre,
+        shufflePost: c.shufflePost,
+        sections: {
+          PlaylistKind.pre: convert(c.prePlaylist),
+          PlaylistKind.workout: convert(c.workoutPlaylist),
+          PlaylistKind.post: convert(c.postPlaylist),
+        },
+      ),
+  ];
+}
