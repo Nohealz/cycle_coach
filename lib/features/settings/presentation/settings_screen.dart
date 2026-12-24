@@ -525,7 +525,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
               'Version and troubleshooting',
               [
                 const ListTile(
-                  title: Text('Version 0.4.0 (7)'),
+                  title: Text('Version 0.4.0 (8)'),
                   subtitle: Text(
                     'Plan and teach cycling classes with timed cues. Your classes are stored on this device.',
                   ),
