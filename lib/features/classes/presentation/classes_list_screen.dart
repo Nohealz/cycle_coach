@@ -5,6 +5,7 @@ import '../../backup/activity.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
+import 'package:cycle_coach/features/class_player/presentation/class_player_screen.dart';
 import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import '../data/class_repo.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
@@ -78,6 +79,7 @@ class ClassesListScreen extends ConsumerWidget {
                         children: [
                           Expanded(child: Text(r.name, style: heading)),
                           PopupMenuButton<String>(
+                            popUpAnimationStyle: AppMotion.menu(context),
                             tooltip: 'Class options',
                             onSelected: (action) async {
                               try {
@@ -152,6 +154,9 @@ class ClassesListScreen extends ConsumerWidget {
                             label: Text(live ? 'Back to Live' : 'Play'),
                             onPressed: () => context.push(
                               live ? active!.location : '/class-player?id=$id',
+                              extra: live
+                                  ? null
+                                  : ClassPlayerScreen.checkIntent,
                             ),
                           ),
                           OutlinedButton.icon(

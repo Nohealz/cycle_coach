@@ -18,6 +18,23 @@ void main() {
     library = PreviewLibrary(clock);
   });
 
+  test(
+    'a saved test track can be checked silently after a preview restart',
+    () async {
+      final song = (await library.browse()).tracks.first;
+      final restarted = PreviewLibrary(clock);
+      expect(
+        await checkTracks([song], restarted, requestAccess: false),
+        isEmpty,
+      );
+      restarted.access = false;
+      expect(
+        await checkTracks([song], restarted, requestAccess: false),
+        contains(song.song.id),
+      );
+    },
+  );
+
   test('paging, playlists, artist search and independent placements', () async {
     final all = <Entry>[];
     int? offset = 0;

@@ -35,6 +35,10 @@ class FakeMusic implements MusicConnector {
   @override
   DeviceLibrary? device;
   bool granted = false;
+  final checked = <String>[];
+  final unavailable = <String>{};
+  int requests = 0;
+  Completer<void>? availabilityDelay;
   @override
   Future<LibraryAccess> status() async => denied
       ? LibraryAccess.denied
@@ -52,11 +56,17 @@ class FakeMusic implements MusicConnector {
   final calls = <String>[];
   @override
   Future<void> authorize() async {
+    requests++;
     if (denied) throw StateError('denied');
   }
 
   @override
-  Future<bool> available(Entry e) async => !failLoad;
+  Future<bool> available(Entry e) async {
+    checked.add(e.song.id);
+    if (availabilityDelay != null) await availabilityDelay!.future;
+    return !failLoad && !unavailable.contains(e.song.id);
+  }
+
   @override
   Future<MusicPage> browse({
     String query = '',

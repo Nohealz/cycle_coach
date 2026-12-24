@@ -153,6 +153,7 @@ class _DraftState extends ConsumerState<_Draft> {
     if (!mounted) return;
     setState(() => dirty = false);
     final open = await showDialog<bool>(
+      animationStyle: AppMotion.dialog(context),
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Class saved'),
@@ -238,6 +239,7 @@ class _DraftState extends ConsumerState<_Draft> {
     final list = sections[kind]!;
     final entry = list[index];
     final action = await showModalBottomSheet<String>(
+      sheetAnimationStyle: AppMotion.sheet(context),
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
@@ -314,12 +316,15 @@ class _DraftState extends ConsumerState<_Draft> {
                   decoration: InputDecoration(
                     suffixIcon: ListenableBuilder(
                       listenable: nameFocus,
-                      builder: (_, _) => nameFocus.hasFocus
-                          ? TextButton(
-                              onPressed: finishName,
-                              child: const Text('OK'),
-                            )
-                          : const Icon(Icons.edit_outlined, size: 18),
+                      builder: (_, _) => MotionSwap(
+                        nameFocus.hasFocus,
+                        child: nameFocus.hasFocus
+                            ? TextButton(
+                                onPressed: finishName,
+                                child: const Text('OK'),
+                              )
+                            : const Icon(Icons.edit_outlined, size: 18),
+                      ),
                     ),
                     labelText: 'Class name',
                     hintText: 'Saturday intervals',

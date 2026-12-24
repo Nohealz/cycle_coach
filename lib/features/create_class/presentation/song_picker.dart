@@ -530,42 +530,47 @@ class _PickerState extends ConsumerState<SongPicker>
             ),
         ],
       ),
-      bottomNavigationBar: selected.isEmpty
-          ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
+      bottomNavigationBar: MotionReveal(
+        open: selected.isNotEmpty,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    durationToMMSS(Ride.totalTime(selected.values)),
+                    style: digits.copyWith(
+                      color: aqua,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        durationToMMSS(Ride.totalTime(selected.values)),
-                        style: digits.copyWith(
-                          color: aqua,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => setState(selected.clear),
-                      child: const Text('Clear'),
-                    ),
-                    FilledButton(
-                      onPressed: () =>
-                          Navigator.pop(context, selected.values.toList()),
-                      child: Text('Add (${selected.length})'),
-                    ),
-                  ],
+                TextButton(
+                  onPressed: () => setState(selected.clear),
+                  child: const Text('Clear'),
                 ),
-              ),
+                FilledButton(
+                  onPressed: () =>
+                      Navigator.pop(context, selected.values.toList()),
+                  child: MotionSwap(
+                    selected.length,
+                    child: Text('Add (${selected.length})'),
+                  ),
+                ),
+              ],
             ),
+          ),
+        ),
+      ),
       body: PageBody(
         width: 620,
-        child: demo || connected ? browser() : connection(),
+        child: MotionSwap(
+          demo || connected,
+          panel: true,
+          child: demo || connected ? browser() : connection(),
+        ),
       ),
     );
   }

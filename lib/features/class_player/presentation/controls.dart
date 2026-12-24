@@ -28,6 +28,15 @@ class _TransportState extends State<Transport> {
             p.waiting ||
             MediaQuery.textScalerOf(context).scale(16) > 17) &&
         p.queue.length > 1;
+    final label = p.locked
+        ? 'Locked'
+        : p.playing
+        ? 'Pause'
+        : p.waiting
+        ? 'Continue'
+        : p.finished
+        ? 'Replay'
+        : 'Play';
     final ms = (dragging ?? p.position.inMilliseconds.toDouble()).clamp(
       0.0,
       max > 0 ? max : 1.0,
@@ -38,6 +47,8 @@ class _TransportState extends State<Transport> {
         if (p.error != null)
           Text(
             p.error!,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: Theme.of(context).colorScheme.error,
               fontSize: 13,
@@ -98,29 +109,27 @@ class _TransportState extends State<Transport> {
                   : () => p.seek(p.position - const Duration(seconds: 10)),
               icon: const Icon(Icons.replay_10_rounded),
             ),
-            FilledButton.icon(
-              onPressed: disabled ? null : p.toggle,
-              style: FilledButton.styleFrom(
-                padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
-              ),
-              icon: narrow
-                  ? null
-                  : p.busy
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(p.playing ? Icons.pause : Icons.play_arrow),
-              label: Text(
-                p.locked
-                    ? 'Locked'
-                    : p.playing
-                    ? 'Pause'
-                    : p.waiting
-                    ? 'Continue'
-                    : p.finished
-                    ? 'Replay'
-                    : 'Play',
+            MotionSize(
+              duration: AppMotion.control,
+              child: FilledButton.icon(
+                onPressed: disabled ? null : p.toggle,
+                style: FilledButton.styleFrom(
+                  padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
+                ),
+                icon: narrow
+                    ? null
+                    : MotionSwap(
+                        (p.busy, p.playing),
+                        child: p.busy
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(p.playing ? Icons.pause : Icons.play_arrow),
+                      ),
+                label: MotionSwap(label, child: Text(label)),
               ),
             ),
             IconButton(
@@ -176,6 +185,7 @@ Future<CueCard?> cueForm(
   CueCard? cue,
   RidePlayer? live,
 }) => showDialog<CueCard>(
+  animationStyle: AppMotion.dialog(context),
   context: context,
   barrierDismissible: live == null,
   builder: (_) => _CueForm(entry, position, cue, live),
@@ -193,9 +203,40 @@ class _CueForm extends StatefulWidget {
 
 class _FormState extends State<_CueForm> {
   late final title = TextEditingController(text: widget.cue?.title);
-  late final time = TextEditingController(
-    text: durationToMMSS(widget.cue?.offset ?? widget.position),
+  // Snapshot the tap once. Playback can continue while the draft is open.
+  // A cue may start at the last whole second strictly before the song ends.
+  late final lastSecond =
+      (widget.entry.song.duration - const Duration(microseconds: 1)).inSeconds;
+  late int second = (widget.cue?.offset ?? widget.position).inSeconds.clamp(
+    0,
+    lastSecond,
   );
+  late final time = TextEditingController(text: timestamp(second));
+
+  String timestamp(int value) => durationToMMSS(Duration(seconds: value));
+
+  void typeTime(String text) {
+    final offset = parseDurationFromMMSS(text);
+    setState(() {
+      if (offset != null && offset < widget.entry.song.duration) {
+        second = offset.inSeconds;
+      }
+      error = null;
+    });
+  }
+
+  void slideTime(double value) {
+    final text = timestamp(value.round());
+    setState(() {
+      second = value.round();
+      time.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      error = null;
+    });
+  }
+
   String? error;
   @override
   void dispose() {
@@ -250,7 +291,25 @@ class _FormState extends State<_CueForm> {
         TextField(
           controller: time,
           decoration: const InputDecoration(labelText: 'Time (mm:ss)'),
+          onChanged: typeTime,
           onSubmitted: (_) => save(),
+        ),
+        Semantics(
+          label: 'Cue time',
+          child: SliderTheme(
+            data: SliderTheme.of(
+              context,
+            ).copyWith(tickMarkShape: SliderTickMarkShape.noTickMark),
+            child: Slider(
+              key: const ValueKey('cue-time-slider'),
+              value: second.toDouble(),
+              max: lastSecond.toDouble(),
+              divisions: lastSecond > 0 ? lastSecond : null,
+              label: timestamp(second),
+              semanticFormatterCallback: (value) => timestamp(value.round()),
+              onChanged: lastSecond > 0 ? slideTime : null,
+            ),
+          ),
         ),
         if (error != null)
           Text(
@@ -319,6 +378,7 @@ Future<String?> editSongTheme(
 ) {
   var value = entry.theme;
   return showDialog<String>(
+    animationStyle: AppMotion.dialog(context),
     context: context,
     barrierDismissible: false,
     builder: (ctx) => AlertDialog(

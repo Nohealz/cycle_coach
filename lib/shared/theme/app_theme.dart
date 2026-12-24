@@ -2,8 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../settings/preferences.dart';
 import '../../features/classes/domain/ride.dart';
+import '../settings/preferences.dart';
+import 'app_motion.dart';
+
+export 'app_motion.dart';
+
+class CycleCoachIcon extends StatelessWidget {
+  const CycleCoachIcon({super.key, required this.size});
+  final double size;
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(size / 4),
+    child: Image.asset(
+      'web/icons/cc-bike-192.png',
+      width: size,
+      height: size,
+      excludeFromSemantics: true,
+    ),
+  );
+}
 
 Color sectionColor(PlaylistKind kind, Preferences prefs) {
   if (!prefs.get(Pref.colors)) return lime;
@@ -64,13 +82,18 @@ final appThemeProvider = Provider(
         borderSide: const BorderSide(color: line),
       ),
     ),
+    textButtonTheme: const TextButtonThemeData(style: AppMotion.button),
+    outlinedButtonTheme: const OutlinedButtonThemeData(style: AppMotion.button),
+    iconButtonTheme: const IconButtonThemeData(style: AppMotion.button),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(48, 46),
-        textStyle: const TextStyle(
-          fontFamily: "Roboto",
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
+      style: AppMotion.button.merge(
+        FilledButton.styleFrom(
+          minimumSize: const Size(48, 46),
+          textStyle: const TextStyle(
+            fontFamily: "Roboto",
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
     ),
@@ -126,6 +149,7 @@ Future<bool> confirm(
   String action,
 ) async =>
     await showDialog<bool>(
+      animationStyle: AppMotion.dialog(context),
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),

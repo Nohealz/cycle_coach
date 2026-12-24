@@ -17,7 +17,15 @@ import 'queue_browser.dart';
 import 'studio_controls.dart';
 
 class ClassPlayerScreen extends ConsumerWidget {
-  const ClassPlayerScreen({super.key, this.classId, this.silent = false});
+  const ClassPlayerScreen({
+    super.key,
+    this.classId,
+    this.silent = false,
+    this.checkOnOpen = false,
+  });
+  // Only check a freshly opened class. Reattaching must leave playback alone.
+  static const checkIntent = 'check';
+  final bool checkOnOpen;
   final String? classId;
   final bool silent;
   @override
@@ -46,7 +54,10 @@ class ClassPlayerScreen extends ConsumerWidget {
             void start() {
               if (context.mounted &&
                   ModalRoute.of(context)?.isCurrent == true) {
-                controller.open(ride, silent: silent);
+                final opened = controller.open(ride, silent: silent);
+                if (checkOnOpen && opened != null) {
+                  unawaited(opened.player.checkBeforePlay());
+                }
               }
             }
 
@@ -115,14 +126,18 @@ class _Studio extends ConsumerStatefulWidget {
 class _StudioState extends ConsumerState<_Studio> {
   RidePlayer get p => widget.session.player;
   PlaylistKind? section;
-  final expanded = <int>{};
+  int? expanded;
+  late int liveIndex;
   final scroll = ScrollController(keepScrollOffset: false);
   final warnings = LiveReturn();
   final cardsKey = GlobalKey();
-  bool pendingReturn = false;
+  bool pendingReturn = false, scrolling = false;
   TimelineAnchor? anchor;
   bool checking = false, writing = false, returning = false;
-  bool get away => section != null || anchor != null || expanded.isNotEmpty;
+  bool get away =>
+      section != null ||
+      anchor != null ||
+      (expanded != null && expanded != p.index);
   late Object lastStructure;
 
   // Transport, live cue cards and timers listen directly to the player. The
@@ -135,10 +150,12 @@ class _StudioState extends ConsumerState<_Studio> {
     p.finished,
     p.waiting,
     p.busy,
-    p.transition,
+    p.startingWorkout,
     p.preferences,
     p.error,
-    p.canFade,
+    p.trackProblems,
+    p.checkingTracks,
+    p.repeatsPre,
     p.cues.current?.id,
   );
 
@@ -146,6 +163,8 @@ class _StudioState extends ConsumerState<_Studio> {
   void initState() {
     super.initState();
     setPlayerOrientation(p.preferences.get(Pref.orientation));
+    liveIndex = p.index;
+    expanded = liveIndex;
     lastStructure = structure;
     warnings.crossed(p);
     p.addListener(playbackChanged);
@@ -161,6 +180,16 @@ class _StudioState extends ConsumerState<_Studio> {
   }
 
   void playbackChanged() {
+    if (liveIndex != p.index) {
+      // Follow new songs at the top. Leave a section or a scrolled preview
+      // alone, even when automatic return is disabled.
+      if (section == null &&
+          anchor == null &&
+          (expanded == liveIndex || expanded == null || expanded! < p.index)) {
+        expanded = p.index;
+      }
+      liveIndex = p.index;
+    }
     final crossed = warnings.crossed(p);
     if (crossed &&
         away &&
@@ -168,7 +197,7 @@ class _StudioState extends ConsumerState<_Studio> {
         !writing &&
         !checking &&
         ModalRoute.of(context)?.isCurrent == true) {
-      if (scroll.hasClients && scroll.position.isScrollingNotifier.value) {
+      if (scrolling) {
         pendingReturn = true;
       } else {
         unawaited(backToLive());
@@ -181,8 +210,13 @@ class _StudioState extends ConsumerState<_Studio> {
     }
   }
 
-  bool onScrollEnd(ScrollEndNotification event) {
-    if (event.depth == 0 && pendingReturn) {
+  bool onScroll(PlaylistKind? source, ScrollNotification event) {
+    // Ignore nested cue lists and any section that is still fading out.
+    if (event.depth != 0 || source != section) return false;
+    if (event is ScrollStartNotification) scrolling = true;
+    if (event is! ScrollEndNotification) return false;
+    scrolling = false;
+    if (pendingReturn) {
       pendingReturn = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
@@ -213,47 +247,48 @@ class _StudioState extends ConsumerState<_Studio> {
   }
 
   void browse(PlaylistKind kind) {
-    if (scroll.hasClients) scroll.jumpTo(0);
+    if (section == kind) return;
     setState(() {
+      pendingReturn = false;
+      scrolling = false;
       section = kind;
       anchor = null;
-      expanded
-        ..clear()
-        ..add(p.first(kind));
+      expanded = p.first(kind);
     });
   }
 
   void toggleTrack(int index) {
-    setState(() {
-      if (!expanded.remove(index)) expanded.add(index);
-    });
+    setState(() => expanded = expanded == index ? null : index);
   }
 
   Future<void> backToLive() async {
     if (returning || !mounted) return;
     pendingReturn = false;
-    returning = true;
-    final animated =
-        !MediaQuery.disableAnimationsOf(context) &&
-        !p.preferences.get(Pref.reduce);
-    if (scroll.hasClients && scroll.offset != 0) {
-      if (animated && section == null) {
+    if (section == null && scroll.hasClients && scroll.offset != 0) {
+      returning = true;
+      if (MediaQuery.disableAnimationsOf(context) ||
+          p.preferences.get(Pref.reduce)) {
+        scroll.jumpTo(0);
+      } else {
         await scroll.animateTo(
           0,
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.section,
+          curve: AppMotion.ease,
         );
-      } else {
-        scroll.jumpTo(0);
+      }
+      returning = false;
+      if (!mounted || section != null) return;
+      // Respect a new manual gesture instead of snapping over it.
+      if (scroll.hasClients && scroll.offset > 1) {
+        scrolled();
+        return;
       }
     }
-    if (!mounted) return;
-    if (scroll.hasClients && scroll.offset != 0) scroll.jumpTo(0);
     setState(() {
+      scrolling = false;
       section = null;
-      expanded.clear();
+      expanded = p.index;
       anchor = null;
-      returning = false;
     });
   }
 
@@ -279,19 +314,37 @@ class _StudioState extends ConsumerState<_Studio> {
     }
   }
 
+  Future<void> turnOffRepeat() async {
+    if (p.locked || p.busy || !p.repeatsPre) return;
+    final confirmed = await confirm(
+      context,
+      'Turn off pre-workout repeat?',
+      'This also turns off Repeat pre-workout in Settings. '
+          'The playlist will finish this pass and wait for you to continue.',
+      'Turn off',
+    );
+    if (!confirmed || !mounted) return;
+    final settings = ref.read(preferencesProvider.notifier);
+    if (!await p.turnOffPreRepeat()) return;
+    try {
+      await settings.set(Pref.loopPre, false);
+    } catch (_) {
+      if (mounted) {
+        notice(
+          context,
+          'Repeat is off for this class. Could not save the setting.',
+        );
+      }
+    }
+  }
+
   Future<void> check() async {
     setState(() => checking = true);
-    final problems = p.silent
-        ? <String, String>{}
-        : p.disconnected
-        ? {
-            for (final q in p.queue)
-              if (!isDemo(q.entry)) q.entry.song.id: 'Reconnect in Settings.',
-          }
-        : await checkTracks(p.queue.map((q) => q.entry), p.music);
+    final problems = await p.checkClass();
     if (!mounted) return;
     setState(() => checking = false);
     await showDialog<void>(
+      animationStyle: AppMotion.dialog(context),
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
@@ -456,8 +509,10 @@ class _StudioState extends ConsumerState<_Studio> {
           actions: [
             IconButton(
               tooltip: 'Check class',
-              onPressed: checking || p.busy || p.playing ? null : check,
-              icon: checking
+              onPressed: checking || p.checkingTracks || p.busy || p.playing
+                  ? null
+                  : check,
+              icon: checking || p.checkingTracks
                   ? const SizedBox.square(
                       dimension: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
@@ -467,10 +522,13 @@ class _StudioState extends ConsumerState<_Studio> {
             IconButton(
               tooltip: p.locked ? 'Unlock controls' : 'Lock controls',
               onPressed: p.toggleLock,
-              icon: Icon(
-                p.locked ? Icons.lock_rounded : Icons.lock_open_outlined,
-                color: p.locked ? accent : muted,
-                size: 21,
+              icon: MotionSwap(
+                p.locked,
+                child: Icon(
+                  p.locked ? Icons.lock_rounded : Icons.lock_open_outlined,
+                  color: p.locked ? accent : muted,
+                  size: 21,
+                ),
               ),
             ),
             IconButton(
@@ -496,17 +554,23 @@ class _StudioState extends ConsumerState<_Studio> {
                     section: section,
                     browse: browse,
                   );
-                  final content = NotificationListener<ScrollEndNotification>(
-                    onNotification: onScrollEnd,
-                    child: LiveTimeline(
-                      p,
-                      cardsKey: cardsKey,
-                      section: section,
-                      anchor: anchor,
-                      scroll: scroll,
-                      expanded: expanded,
-                      actions: actions,
-                      compact: box.maxHeight < 620,
+                  final view = section;
+                  final content = MotionSwap(
+                    view,
+                    panel: true,
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: (event) => onScroll(view, event),
+                      child: LiveTimeline(
+                        p,
+                        cardsKey: cardsKey,
+                        section: view,
+                        anchor: anchor,
+                        scroll: scroll,
+                        expanded: expanded,
+                        actions: actions,
+                        turnOffRepeat: turnOffRepeat,
+                        compact: box.maxHeight < 620,
+                      ),
                     ),
                   );
                   final footer = StudioFooter(

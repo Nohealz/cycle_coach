@@ -19,6 +19,7 @@ class LiveTimeline extends StatelessWidget {
     required this.scroll,
     required this.cardsKey,
     required this.actions,
+    required this.turnOffRepeat,
     required this.expanded,
     required this.compact,
   });
@@ -28,7 +29,8 @@ class LiveTimeline extends StatelessWidget {
   final ScrollController scroll;
   final GlobalKey cardsKey;
   final TrackActions actions;
-  final Set<int> expanded;
+  final VoidCallback turnOffRepeat;
+  final int? expanded;
   final bool compact;
 
   @override
@@ -41,7 +43,10 @@ class LiveTimeline extends StatelessWidget {
     final count = (limit < 0 ? p.queue.length : limit) - first;
     return ListView.builder(
       key: const ValueKey('timeline'),
-      controller: scroll,
+      // An outgoing preview can coexist with the live list until it fades.
+      // Only the live list owns the scroll position and the cue-card anchor.
+      controller: kind == null ? scroll : null,
+      primary: false,
       padding: const EdgeInsets.fromLTRB(2, 4, 2, 16),
       itemCount: count + 1,
       itemBuilder: (context, row) {
@@ -79,21 +84,39 @@ class LiveTimeline extends StatelessWidget {
         final index = first + row - 1;
         final track = p.queue[index];
         final lead = kind == null && row == 1;
-        return Column(
-          key: ValueKey(track.entry.song.id),
-          children: [
-            if (kind == null &&
-                row > 1 &&
-                track.kind != p.queue[index - 1].kind)
-              _SectionBreak(p, track.kind),
-            TimelineTrack(
-              p,
-              index,
-              expanded: lead || expanded.contains(index),
-              upcomingAfter: lead ? anchor?.position ?? p.position : null,
-              actions: actions,
+        return MotionSize(
+          alignment: Alignment.topCenter,
+          child: MotionSwap(
+            track.entry.song.id,
+            panel: true,
+            child: Column(
+              children: [
+                if (kind == null &&
+                    row > 1 &&
+                    track.kind != p.queue[index - 1].kind)
+                  _SectionBreak(p, track.kind),
+                TimelineTrack(
+                  p,
+                  index,
+                  expanded: expanded == index,
+                  upcomingAfter: lead ? anchor?.position ?? p.position : null,
+                  actions: actions,
+                ),
+                if (index == p.lastPre && p.repeatsPre)
+                  TextButton.icon(
+                    onPressed: p.locked || p.busy ? null : turnOffRepeat,
+                    style: TextButton.styleFrom(
+                      foregroundColor: sectionColor(
+                        PlaylistKind.pre,
+                        p.preferences,
+                      ),
+                    ),
+                    icon: const Icon(Icons.repeat_rounded, size: 20),
+                    label: const Text('Pre-workout repeats'),
+                  ),
+              ],
             ),
-          ],
+          ),
         );
       },
     );

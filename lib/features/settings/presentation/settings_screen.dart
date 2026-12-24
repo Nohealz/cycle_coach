@@ -151,6 +151,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
       trailing: const Icon(Icons.unfold_more_rounded),
       onTap: () async {
         final chosen = await showModalBottomSheet<T>(
+          sheetAnimationStyle: AppMotion.sheet(context),
           context: context,
           showDragHandle: true,
           builder: (ctx) => SafeArea(
@@ -179,7 +180,11 @@ class _SettingsState extends ConsumerState<SettingsScreen>
     );
   }
 
-  String seconds(int v) => v == 0 ? 'Off' : '$v seconds';
+  String seconds(int v) => v == 0
+      ? 'Off'
+      : v == 1
+      ? '1 second'
+      : '$v seconds';
   String size(double v) => v == 1
       ? 'Medium'
       : v < 1
@@ -201,9 +206,6 @@ class _SettingsState extends ConsumerState<SettingsScreen>
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
         key: PageStorageKey(title),
-        expansionAnimationStyle: MediaQuery.disableAnimationsOf(context)
-            ? AnimationStyle.noAnimation
-            : null,
         shape: const Border(),
         collapsedShape: const Border(),
         tilePadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -331,10 +333,10 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                 toggle(Pref.artwork, 'Show album artwork'),
                 toggle(
                   Pref.preflight,
-                  'Check music before playback',
+                  'Check all class songs',
                   help:
-                      'Check library access, missing songs and cue timing across all sections. '
-                      'Playback waits until issues are fixed. This doesn’t test streaming.',
+                      'Play in Classes checks library access, songs and cue timing in every section. '
+                      'Problems appear on the songs and block playback until resolved. Streaming can still fail.',
                 ),
               ],
             ),
@@ -358,7 +360,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                   Pref.loopPre,
                   'Repeat pre-workout',
                   help:
-                      'Loop until you tap Start Class. Automatic section changes take priority.',
+                      'Loop until you tap Start Workout. Automatic section changes take priority.',
                   enabled: s.get(Pref.advance) && !s.get(Pref.startWorkout),
                 ),
                 toggle(
@@ -367,14 +369,15 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                   help: 'Start cooldown automatically.',
                   enabled: s.get(Pref.advance),
                 ),
+                options(Pref.fade, 'Start Workout fade', seconds),
                 if (music.source == 'apple-ios')
                   const ListTile(
                     subtitle: Text(
-                      'MusicKit follows your section settings when a queue starts. Changes apply to the next queue. Manual section starts switch directly.',
+                      'On iOS 18 or later, Start Workout asks Apple Music to crossfade. '
+                      'If a transition is unavailable, the workout starts directly. '
+                      'Other section settings apply when a new queue starts.',
                     ),
-                  )
-                else
-                  options(Pref.fade, 'Rehearsal fade', seconds),
+                  ),
                 toggle(
                   Pref.shufflePre,
                   'Shuffle pre-workout',

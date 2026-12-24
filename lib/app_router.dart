@@ -22,6 +22,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, s) => ClassPlayerScreen(
           classId: s.uri.queryParameters['id'],
           silent: s.uri.queryParameters['silent'] == '1',
+          checkOnOpen: s.extra == ClassPlayerScreen.checkIntent,
         ),
       ),
     ],

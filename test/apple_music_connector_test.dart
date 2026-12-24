@@ -200,6 +200,16 @@ void main() {
       final next = first.duplicate();
       messenger.setMockMethodCallHandler(channel, (call) async {
         methods.add(call.method);
+        if (call.method == 'disableRepeat') return null;
+        if (call.method == 'startWorkout') {
+          expect(call.arguments, {
+            'tracks': [
+              {'id': id, 'occurrence': next.song.id},
+            ],
+            'seconds': 2.5,
+          });
+          return true;
+        }
         if (call.method == 'loadQueue') {
           expect(call.arguments, {
             'tracks': [
@@ -231,7 +241,19 @@ void main() {
       final sample = await music.position();
       expect(sample.occurrence, next.song.id);
       expect(sample.position.inMilliseconds, 11250);
-      expect(methods, ['loadQueue', 'position']);
+      await music.disableRepeat();
+      expect(
+        await music.transitionToWorkout([
+          next,
+        ], const Duration(milliseconds: 2500)),
+        isTrue,
+      );
+      expect(methods, [
+        'loadQueue',
+        'position',
+        'disableRepeat',
+        'startWorkout',
+      ]);
     },
   );
 }

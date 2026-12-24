@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:cycle_coach/shared/models/cue_card.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
@@ -10,7 +11,7 @@ typedef EditCue = void Function(int index, CueCard? cue);
 /// Callbacks are bound to the placement in the session queue, even when a
 /// different song starts while the editor is open.
 class TrackActions {
-  const TrackActions({
+  TrackActions({
     required this.toggle,
     required this.play,
     required this.edit,
@@ -20,6 +21,40 @@ class TrackActions {
   final ValueChanged<int> toggle, play;
   final ValueChanged<int>? theme;
   final EditCue? edit, remove;
+
+  // This object belongs to one build of the timeline. Measure the visible
+  // disclosure at tap time, even if its opening animation is still running.
+  ({int index, BuildContext body})? _open;
+
+  void toggleRow(BuildContext row, int index) {
+    final old = _open;
+    if (old != null && old.index < index && old.body.mounted) {
+      final position = Scrollable.of(row).position;
+      final box = row.findRenderObject()!;
+      final top = RenderAbstractViewport.of(
+        box,
+      ).getOffsetToReveal(box, 0).offset;
+      final newTop = top - (old.body.size?.height ?? 0);
+      if (position.pixels > position.minScrollExtent &&
+          newTop < position.pixels) {
+        // Keep the new heading visible as a tall list above it collapses.
+        final target = (newTop - 12).clamp(
+          position.minScrollExtent,
+          position.pixels,
+        );
+        if (MediaQuery.disableAnimationsOf(row)) {
+          position.jumpTo(target);
+        } else {
+          position.animateTo(
+            target,
+            duration: AppMotion.expand,
+            curve: AppMotion.ease,
+          );
+        }
+      }
+    }
+    toggle(index);
+  }
 }
 
 /// Shared by the continuous timeline and the full section browser.
@@ -48,11 +83,11 @@ class TimelineTrack extends StatelessWidget {
     final accent = sectionColor(q.kind, p.preferences);
     final canEdit = actions.edit != null;
     final number = index - p.first(q.kind) + 1;
-    final visible = lead
-        ? e.cues.where((c) => c.offset > upcomingAfter!).toList()
-        : e.cues;
     final color = expanded || live ? accent : muted;
-    return Container(
+    final duration = AppMotion.duration(context, AppMotion.expand);
+    return AnimatedContainer(
+      duration: duration,
+      curve: AppMotion.ease,
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
         color: panel,
@@ -65,125 +100,157 @@ class TimelineTrack extends StatelessWidget {
       ),
       child: Column(
         children: [
-          InkWell(
-            onTap: lead ? null : () => actions.toggle(index),
-            borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 11, 8, 10),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 24,
-                    child: live
-                        ? _LevelIndicator(p, accent)
-                        : Text('$number', style: digits.copyWith(color: color)),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          e.displayTitle,
-                          maxLines: expanded ? null : 2,
-                          overflow: expanded ? null : TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: lead ? 18 : 16,
-                            color: live ? accent : Colors.white,
-                          ),
-                        ),
-                        Text(
-                          e.displaySubtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: muted, fontSize: 13),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${durationToMMSS(e.song.duration)}   ·   ${cueCount(e.cues.length)}',
-                          style: TextStyle(fontSize: 12, color: color),
-                        ),
-                      ],
+          Semantics(
+            expanded: expanded,
+            child: InkWell(
+              onTap: () => actions.toggleRow(context, index),
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 11, 8, 10),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: live
+                          ? _LevelIndicator(p, accent)
+                          : Text(
+                              '$number',
+                              style: digits.copyWith(color: color),
+                            ),
                     ),
-                  ),
-                  if (lead)
-                    IconButton(
-                      tooltip: 'Edit song theme',
-                      onPressed: canEdit
-                          ? () => actions.theme?.call(index)
-                          : null,
-                      icon: const Icon(Icons.edit_outlined, size: 19),
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: Icon(
-                        expanded ? Icons.expand_less : Icons.expand_more,
-                        color: color,
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          MotionSize(
+                            alignment: Alignment.topLeft,
+                            child: Text(
+                              e.displayTitle,
+                              maxLines: expanded ? null : 2,
+                              overflow: expanded ? null : TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: lead ? 18 : 16,
+                                color: live ? accent : Colors.white,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            e.displaySubtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: muted, fontSize: 13),
+                          ),
+                          const SizedBox(height: 3),
+                          AnimatedDefaultTextStyle(
+                            duration: duration,
+                            style: DefaultTextStyle.of(
+                              context,
+                            ).style.copyWith(fontSize: 12, color: color),
+                            child: Text(
+                              '${durationToMMSS(e.song.duration)}   ·   ${cueCount(e.cues.length)}',
+                            ),
+                          ),
+                          if (p.trackProblems[e.song.id] case final issue?)
+                            Text(
+                              issue,
+                              style: const TextStyle(
+                                color: Colors.amber,
+                                fontSize: 13,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                ],
+                    if (lead)
+                      IconButton(
+                        tooltip: 'Edit song theme',
+                        onPressed: canEdit
+                            ? () => actions.theme?.call(index)
+                            : null,
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                      ),
+                    AnimatedRotation(
+                      turns: expanded ? .5 : 0,
+                      duration: duration,
+                      curve: AppMotion.ease,
+                      child: Icon(Icons.expand_more, color: color),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          if (expanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Divider(height: 1),
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (lead)
-                        const Text('UPCOMING CUES', style: accentLabel)
-                      else
-                        TextButton.icon(
-                          onPressed: canEdit
-                              ? () => actions.theme?.call(index)
-                              : null,
-                          icon: const Icon(Icons.flag_outlined, size: 16),
-                          label: const Text('Edit theme'),
-                        ),
-                      TextButton.icon(
-                        onPressed: canEdit
-                            ? () => actions.edit!(index, null)
-                            : null,
-                        icon: const Icon(Icons.add, size: 17),
-                        label: Text(live ? 'Mark cue' : 'Add cue'),
-                      ),
-                    ],
-                  ),
-                  if (!live)
-                    OutlinedButton.icon(
-                      onPressed: p.locked || p.busy
-                          ? null
-                          : () => actions.play(index),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Play this track'),
-                    ),
-                  if (lead)
-                    _UpcomingCues(
-                      visible,
-                      (cue) => _cue(cue, accent),
-                      animate:
-                          !MediaQuery.disableAnimationsOf(context) &&
-                          p.preferences.get(Pref.animate),
-                    )
-                  else
-                    for (final cue in visible) _cue(cue, accent),
-                ],
-              ),
-            ),
+          Builder(
+            builder: (body) {
+              if (expanded) actions._open = (index: index, body: body);
+              return MotionReveal(
+                open: expanded,
+                child: Builder(builder: (context) => _details(context, accent)),
+              );
+            },
+          ),
         ],
       ),
     );
   }
 
-  Widget _cue(CueCard cue, Color accent) => ListTile(
+  Widget _details(BuildContext context, Color accent) {
+    final live = index == p.index;
+    final lead = upcomingAfter != null;
+    final canEdit = actions.edit != null;
+    final cues = p.queue[index].entry.cues;
+    final visible = lead
+        ? cues.where((c) => c.offset > upcomingAfter!).toList()
+        : cues;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Divider(height: 1),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (lead)
+                const Text('UPCOMING CUES', style: accentLabel)
+              else
+                TextButton.icon(
+                  onPressed: canEdit ? () => actions.theme?.call(index) : null,
+                  icon: const Icon(Icons.flag_outlined, size: 16),
+                  label: const Text('Edit theme'),
+                ),
+              TextButton.icon(
+                onPressed: canEdit ? () => actions.edit!(index, null) : null,
+                icon: const Icon(Icons.add, size: 17),
+                label: Text(live ? 'Mark cue' : 'Add cue'),
+              ),
+            ],
+          ),
+          if (!live)
+            OutlinedButton.icon(
+              onPressed: p.locked || p.busy ? null : () => actions.play(index),
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Play this track'),
+            ),
+          if (lead)
+            _UpcomingCues(
+              visible,
+              (cue) => _cue(context, cue, accent),
+              animate:
+                  !MediaQuery.disableAnimationsOf(context) &&
+                  p.preferences.get(Pref.animate),
+            )
+          else
+            for (final cue in visible) _cue(context, cue, accent),
+        ],
+      ),
+    );
+  }
+
+  Widget _cue(BuildContext context, CueCard cue, Color accent) => ListTile(
     key: ValueKey('cue-${p.queue[index].entry.song.id}-${cue.id}'),
     contentPadding: EdgeInsets.zero,
     dense: true,
@@ -194,6 +261,7 @@ class TimelineTrack extends StatelessWidget {
     title: Text(cue.title),
     onTap: actions.edit == null ? null : () => actions.edit!(index, cue),
     trailing: PopupMenuButton<String>(
+      popUpAnimationStyle: AppMotion.menu(context),
       tooltip: 'Cue options',
       enabled: actions.edit != null,
       itemBuilder: (_) => const [

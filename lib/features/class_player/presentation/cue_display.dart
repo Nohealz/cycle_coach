@@ -12,6 +12,13 @@ class CueDisplay extends StatelessWidget {
   const CueDisplay(this.player, {required this.compact, super.key});
   final RidePlayer player;
   final bool compact;
+  static Widget _reveal(Widget child, Animation<double> animation) =>
+      SizeTransition(
+        axisAlignment: -1,
+        sizeFactor: animation,
+        child: FadeTransition(opacity: animation, child: child),
+      );
+
   @override
   Widget build(BuildContext context) {
     final p = player, prefs = p.preferences, cue = p.cues;
@@ -74,55 +81,63 @@ class CueDisplay extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AnimatedContainer(
-          duration: animate ? const Duration(milliseconds: 350) : Duration.zero,
-          padding: EdgeInsets.all(pad),
-          decoration: BoxDecoration(
-            color: Color.alphaBlend(accent.withValues(alpha: 0.065), panel),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                p.finished
-                    ? 'COMPLETE'
-                    : p.waiting
-                    ? 'PAUSED AT END'
-                    : 'NOW',
-                style: accentLabel.copyWith(color: accent),
-              ),
-              const SizedBox(height: 8),
-              Semantics(
-                liveRegion: true,
-                child: _Slide(
-                  enabled: animate,
-                  child: Text(
-                    p.finished
-                        ? 'Class complete'
-                        : p.waiting
-                        ? ''
-                        : current?.title ?? '',
-                    key: ValueKey((
-                      p.index,
-                      current?.id,
-                      current?.title,
-                      p.finished,
-                      p.waiting,
-                    )),
-                    style: TextStyle(
-                      fontSize: (compact ? 29 : 40) * size,
-                      fontWeight: FontWeight.w800,
-                      height: 1.08,
-                      letterSpacing: -0.9,
+        AnimatedSwitcher(
+          duration: animate ? AppMotion.expand : Duration.zero,
+          switchInCurve: AppMotion.ease,
+          switchOutCurve: Curves.easeInOut,
+          transitionBuilder: _reveal,
+          child:
+              p.finished ||
+                  (!p.waiting &&
+                      current != null &&
+                      current.title.trim().isNotEmpty)
+              ? AnimatedContainer(
+                  duration: animate
+                      ? const Duration(milliseconds: 350)
+                      : Duration.zero,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: EdgeInsets.all(pad),
+                  decoration: BoxDecoration(
+                    color: Color.alphaBlend(
+                      accent.withValues(alpha: 0.065),
+                      panel,
                     ),
+                    borderRadius: BorderRadius.circular(20),
                   ),
-                ),
-              ),
-            ],
-          ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        p.finished ? 'COMPLETE' : 'NOW',
+                        style: accentLabel.copyWith(color: accent),
+                      ),
+                      const SizedBox(height: 8),
+                      Semantics(
+                        liveRegion: true,
+                        child: _Slide(
+                          enabled: animate,
+                          child: Text(
+                            p.finished ? 'Class complete' : current!.title,
+                            key: ValueKey((
+                              p.index,
+                              current?.id,
+                              current?.title,
+                              p.finished,
+                            )),
+                            style: TextStyle(
+                              fontSize: (compact ? 29 : 40) * size,
+                              fontWeight: FontWeight.w800,
+                              height: 1.08,
+                              letterSpacing: -0.9,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : null,
         ),
-        const SizedBox(height: 10),
         _Slide(
           enabled: animate,
           child: _CuePanel(
@@ -247,28 +262,33 @@ class _Slide extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!enabled) return child;
-    return ClipRect(
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 430),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        layoutBuilder: (current, previous) => Stack(
-          alignment: Alignment.centerLeft,
-          children: [...previous, ?current],
-        ),
-        transitionBuilder: (child, animation) => AnimatedBuilder(
-          animation: animation,
-          child: child,
-          builder: (_, c) => FractionalTranslation(
-            translation: Offset(
-              0,
-              (1 - animation.value) *
-                  (animation.status == AnimationStatus.reverse ? -0.65 : 0.65),
-            ),
-            child: FadeTransition(opacity: animation, child: c),
+    return MotionSize(
+      alignment: Alignment.centerLeft,
+      child: ClipRect(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 430),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.centerLeft,
+            children: [...previous, ?current],
           ),
+          transitionBuilder: (child, animation) => AnimatedBuilder(
+            animation: animation,
+            child: child,
+            builder: (_, c) => FractionalTranslation(
+              translation: Offset(
+                0,
+                (1 - animation.value) *
+                    (animation.status == AnimationStatus.reverse
+                        ? -0.65
+                        : 0.65),
+              ),
+              child: FadeTransition(opacity: animation, child: c),
+            ),
+          ),
+          child: child,
         ),
-        child: child,
       ),
     );
   }

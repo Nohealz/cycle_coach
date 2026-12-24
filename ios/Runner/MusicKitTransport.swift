@@ -82,6 +82,7 @@ final class MusicKitTransport {
 
   func stop() {
     generation += 1
+    if #available(iOS 18.0, *) { player.transition = .none }
     if !tracks.isEmpty {
       player.stop()
       player.queue = ApplicationMusicPlayer.Queue(for: [MusicKit.Song]())
@@ -100,6 +101,23 @@ final class MusicKitTransport {
     guard let rows = args["tracks"] as? [[String: String]],
           let start = args["start"] as? Int, rows.indices.contains(start)
     else { throw TransportError.missing }
+    let (entries, ordered) = try await resolve(rows, ticket: ticket)
+    tracks = ordered
+    index = start
+    looping = args["repeat"] as? Bool == true
+    inClass = args["inClass"] as? Bool == true
+    player.queue = ApplicationMusicPlayer.Queue(entries, startingAt: entries[start])
+    player.state.shuffleMode = .off
+    let repeatMode: MusicKit.MusicPlayer.RepeatMode = looping ? .all : .none
+    player.state.repeatMode = repeatMode
+    try await player.prepareToPlay()
+    guard ticket == generation else { throw TransportError.cancelled }
+    guard player.queue.entries.count == tracks.count else { throw TransportError.changed }
+    player.playbackTime = 0
+  }
+
+  private func resolve(_ rows: [[String: String]], ticket: Int) async throws
+    -> ([MusicKit.MusicPlayer.Queue.Entry], [Track]) {
     var entries: [MusicKit.MusicPlayer.Queue.Entry] = []
     var ordered: [Track] = []
     var ids = Set<String>()
@@ -114,18 +132,65 @@ final class MusicKitTransport {
       entries.append(.init(song))
       ordered.append(Track(occurrence: occurrence, duration: duration))
     }
-    tracks = ordered
-    index = start
-    looping = args["repeat"] as? Bool == true
-    inClass = args["inClass"] as? Bool == true
-    player.queue = ApplicationMusicPlayer.Queue(entries, startingAt: entries[start])
-    player.state.shuffleMode = .off
-    let repeatMode: MusicKit.MusicPlayer.RepeatMode = looping ? .all : .none
-    player.state.repeatMode = repeatMode
-    try await player.prepareToPlay()
+    return (entries, ordered)
+  }
+
+  private func disableRepeat() {
+    player.state.repeatMode = MusicKit.MusicPlayer.RepeatMode.none
+    looping = false
+  }
+
+  // MusicKit owns the mix. Keep the playing occurrence in the queue, then
+  // ask for one transition. Never adjust the phone or output route volume.
+  private func startWorkout(_ args: [String: Any]) async throws -> Bool {
+    guard #available(iOS 18.0, *), inClass,
+          let seconds = (args["seconds"] as? NSNumber)?.doubleValue,
+          seconds.isFinite, seconds > 0, seconds <= 8,
+          let rows = args["tracks"] as? [[String: String]], !rows.isEmpty,
+          player.state.playbackStatus == .playing,
+          let current = player.queue.currentEntry else { return false }
+    let ticket = generation
+    let (entries, ordered) = try await resolve(rows, ticket: ticket)
     guard ticket == generation else { throw TransportError.cancelled }
-    guard player.queue.entries.count == tracks.count else { throw TransportError.changed }
-    player.playbackTime = 0
+    guard player.state.playbackStatus == .playing,
+          player.queue.currentEntry?.id == current.id,
+          let offset = player.queue.entries.enumerated().first(where: { $0.element.id == current.id })?.offset,
+          tracks.indices.contains(offset) else { return false }
+
+    var handoff = ApplicationMusicPlayer.Queue.Entries()
+    handoff.append(current)
+    handoff.append(contentsOf: entries)
+    disableRepeat()
+    player.transition = .crossfade(options: .init(duration: seconds))
+    player.queue.entries = handoff
+    // A direct start is still possible if the route can't edit or skip.
+    do {
+      if player.queue.currentEntry?.id == current.id {
+        try await player.skipToNextEntry()
+      }
+    } catch {
+      guard ticket == generation else { throw TransportError.cancelled }
+      player.transition = .none
+      return false
+    }
+    guard ticket == generation else { throw TransportError.cancelled }
+    guard player.queue.entries.count == handoff.count,
+          player.queue.currentEntry?.id == player.queue.entries.dropFirst().first?.id,
+          player.state.playbackStatus == .playing else {
+      player.transition = .none
+      return false
+    }
+    tracks = [tracks[offset]] + ordered
+    index = 1
+    lastTime = 0
+    lastTick = ProcessInfo.processInfo.systemUptime
+    // Limit this preference to the handoff, keeping later cue clocks aligned.
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      guard let self, self.generation == ticket else { return }
+      self.player.transition = .none
+    }
+    return true
   }
 
   private func play() async throws {
@@ -214,6 +279,10 @@ final class MusicKitTransport {
         reply(await available(args["id"] as? String ?? ""))
         return
       case "loadQueue": try await load(args)
+      case "disableRepeat": disableRepeat()
+      case "startWorkout":
+        reply(try await startWorkout(args))
+        return
       case "play": try await play()
       case "pause":
         explicitPause = true

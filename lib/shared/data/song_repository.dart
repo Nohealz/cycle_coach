@@ -22,12 +22,16 @@ String? trackProblem(Entry entry, MusicConnector music) {
 
 Future<Map<String, String>> checkTracks(
   Iterable<Entry> entries,
-  MusicConnector music,
-) async {
+  MusicConnector music, {
+  bool requestAccess = true,
+  bool disconnected = false,
+  bool Function()? cancelled,
+}) async {
   final problems = <String, String>{};
   bool? authorized;
   var accessProblem = 'Music library access required';
   for (final e in entries) {
+    if (cancelled?.call() == true) break;
     final issue = trackProblem(e, music);
     if (issue != null) {
       problems[e.song.id] = issue;
@@ -36,10 +40,27 @@ Future<Map<String, String>> checkTracks(
     if (isDemo(e)) continue;
     if (authorized == null) {
       try {
-        await music.authorize();
+        if (disconnected) throw const LibraryIssue('disconnected');
+        if (requestAccess) {
+          await music.authorize();
+        } else {
+          // Opening the class must never trigger a permission or sign-in sheet.
+          final access = await music.status();
+          // The preview uses local fictional songs even before its first
+          // simulated connection after a reload.
+          final preview =
+              music.source == 'preview' && access == LibraryAccess.undetermined;
+          if (access != LibraryAccess.authorized && !preview) {
+            throw LibraryIssue(access.name);
+          }
+        }
         authorized = true;
       } catch (error) {
-        if (error is LibraryIssue) accessProblem = error.message;
+        if (error is LibraryIssue) {
+          accessProblem = !requestAccess && error.code == 'undetermined'
+              ? 'Tap Play to allow music access and check these songs.'
+              : error.message;
+        }
         authorized = false;
       }
     }
@@ -48,6 +69,7 @@ Future<Map<String, String>> checkTracks(
       continue;
     }
     try {
+      if (cancelled?.call() == true) break;
       if (!await music.available(e)) {
         problems[e.song.id] = music.source == 'apple-ios'
             ? 'No playable library match. Check Music or replace the song.'

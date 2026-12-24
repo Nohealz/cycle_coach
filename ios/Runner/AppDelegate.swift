@@ -193,7 +193,8 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
           reply(FlutterStandardTypedData(bytes: data))
         }
       }
-    case "available", "loadQueue", "play", "pause", "seek", "position":
+    case "available", "loadQueue", "startWorkout", "disableRepeat",
+         "play", "pause", "seek", "position":
       Task { @MainActor in
         await transport.handle(call.method, args, reply: reply)
       }

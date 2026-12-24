@@ -38,6 +38,7 @@ class App extends ConsumerWidget {
       routerConfig: router,
       builder: (context, child) {
         final media = MediaQuery.of(context);
+        final reduce = media.disableAnimations || prefs.get(Pref.reduce);
         final content = FutureBuilder<void>(
           future: ref.read(preferencesProvider.notifier).ready,
           builder: (_, snapshot) =>
@@ -49,10 +50,15 @@ class App extends ConsumerWidget {
                       navigatorKey: router.routerDelegate.navigatorKey,
                       child: child!,
                     ),
-                    if (prefs.get(Pref.dim))
-                      const IgnorePointer(
-                        child: ColoredBox(color: Color(0x50000000)),
+                    IgnorePointer(
+                      child: AnimatedContainer(
+                        duration: reduce ? Duration.zero : AppMotion.expand,
+                        curve: AppMotion.ease,
+                        color: prefs.get(Pref.dim)
+                            ? const Color(0x50000000)
+                            : Colors.transparent,
                       ),
+                    ),
                   ],
                 )
               : const ColoredBox(color: ink),
@@ -60,11 +66,21 @@ class App extends ConsumerWidget {
         final body = builder?.call(context, content) ?? content;
         return MediaQuery(
           data: media.copyWith(
-            disableAnimations:
-                media.disableAnimations || prefs.get(Pref.reduce),
+            disableAnimations: reduce,
             highContrast: media.highContrast || prefs.get(Pref.contrast),
           ),
-          child: body,
+          child: ExpansionTileTheme(
+            data: ExpansionTileThemeData(
+              expansionAnimationStyle: reduce
+                  ? AnimationStyle.noAnimation
+                  : const AnimationStyle(
+                      duration: AppMotion.expand,
+                      curve: AppMotion.ease,
+                      reverseCurve: Curves.easeInOut,
+                    ),
+            ),
+            child: body,
+          ),
         );
       },
     );

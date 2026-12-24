@@ -1,5 +1,1 @@
 include: package:flutter_lints/flutter.yaml
-analyzer:
-  exclude:
-    # Archived prototype retained for reference, outside the Flutter target.
-    - old_create_class_screen.dart

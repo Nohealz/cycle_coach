@@ -133,7 +133,7 @@ class _PhonePreviewState extends State<PhonePreview> {
       children: [
         const Row(
           children: [
-            Icon(Icons.phone_iphone, color: aqua, size: 21),
+            CycleCoachIcon(size: 24),
             SizedBox(width: 9),
             Text(
               'WEB PREVIEW',

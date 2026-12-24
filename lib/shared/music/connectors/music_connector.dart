@@ -16,6 +16,11 @@ typedef PositionSample = ({
 /// Queue a contiguous run in the OS so playback can advance without Dart.
 abstract interface class QueueAudio {
   bool get supportsQueue;
+  Future<void> disableRepeat();
+
+  /// Request a transition from the live entry, or return false when the
+  /// platform requires a direct switch.
+  Future<bool> transitionToWorkout(List<Entry> tracks, Duration fade);
   Future<void> loadQueue(
     List<Entry> tracks, {
     required int start,

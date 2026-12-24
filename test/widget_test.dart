@@ -56,14 +56,46 @@ void main() {
     const Size(320, 568),
     const Size(667, 375),
   ]) {
-    testWidgets('player fits and Play is reachable at $size', (t) async {
-      await launch(t, size: size);
-      await tap(t, 'Classes');
-      await tap(t, 'Play');
-      expect(t.takeException(), isNull);
-      expect(find.text('Play').hitTestable(), findsOneWidget);
-    });
+    testWidgets(
+      'Classes checks without starting audio and Play fits at $size',
+      (t) async {
+        final music = await launch(t, size: size);
+        music.granted = true;
+        music.seconds = 5;
+        await tap(t, 'Classes');
+        await tap(t, 'Play');
+        expect(t.takeException(), isNull);
+        expect(music.checked, ['A1', 'B1', 'C1']);
+        expect(music.requests, 0);
+        expect(music.calls, isEmpty);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.text('Start Workout'), findsNothing);
+        expect(find.text('Play').hitTestable(), findsOneWidget);
+        await tap(t, 'Play');
+        expect(music.checked, hasLength(3));
+        expect(music.calls, ['load A1', 'play']);
+        expect(find.text('Pause').hitTestable(), findsOneWidget);
+        await tap(t, 'Pause');
+      },
+    );
   }
+  testWidgets(
+    'Start Workout fade is adjustable and defaults to three seconds on iPhone',
+    (t) async {
+      await launch(t);
+      await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      await tap(t, 'Playback');
+      await tap(t, 'Start Workout fade');
+      expect(find.widgetWithText(ListTile, '3 seconds'), findsWidgets);
+      await tap(t, '5 seconds');
+      expect(find.widgetWithText(ListTile, '5 seconds'), findsOneWidget);
+      await tap(t, 'Start Workout fade');
+      await tap(t, 'Off');
+      expect(find.widgetWithText(ListTile, 'Off'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'landscape shows cue, countdown and transport without scrolling',
     (t) async {
@@ -148,7 +180,13 @@ void main() {
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
     expect(find.byTooltip('Forward 10 seconds').hitTestable(), findsOneWidget);
+    await t.tap(find.byTooltip('Forward 10 seconds'));
+    await t.pumpAndSettle();
     await tap(t, 'Mark cue');
+    expect(
+      t.widget<Slider>(find.byKey(const ValueKey('cue-time-slider'))).value,
+      10,
+    );
     await t.enterText(find.byType(TextField).first, 'Start');
     await tap(t, 'Save');
     await tap(t, 'Done');
@@ -386,7 +424,8 @@ void main() {
       );
       expect(saved.entries.last.cues.single.title, 'Cool down');
       expect(find.text('Back to Live'), findsNothing);
-      expect(find.text('NOW'), findsOneWidget);
+      expect(find.text('NOW'), findsNothing);
+      expect(find.text('NEXT CUE'), findsOneWidget);
       expect(music.calls, ['load A1', 'play']);
       expect(music.playing, true);
       await tap(t, 'Pause');

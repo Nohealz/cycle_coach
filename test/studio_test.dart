@@ -53,7 +53,7 @@ void main() {
     () async {
       await p.toggle();
       p.toggleLock();
-      await p.startSection(PlaylistKind.workout);
+      await p.startWorkout();
       await p.seek(const Duration(seconds: 40));
       await p.select(2);
       await p.toggle();
@@ -64,26 +64,26 @@ void main() {
       expect(p.index, 0);
       expect(music.current, 'pre');
       expect(p.playing, true);
-      expect(p.workoutElapsed, Duration.zero);
+      expect(p.sectionElapsed, Duration.zero);
     },
   );
   test(
-    'fade is exclusive and workout clock ignores pre, pauses, seeks and cooldown',
+    'fade is exclusive and the section clock ignores pauses and seeks',
     () async {
       await p.toggle();
       time += const Duration(seconds: 61);
-      final start = p.startSection(PlaylistKind.workout);
-      await p.startSection(PlaylistKind.workout);
+      final start = p.startWorkout();
+      await p.startWorkout();
       await p.select(3);
       await p.sample();
       expect(music.calls, ['load pre', 'play', 'fade 3000']);
-      expect(p.transition, PlaylistKind.workout);
+      expect(p.startingWorkout, true);
       time += const Duration(seconds: 3);
       music.fade.complete();
       await start;
       expect(p.playing, true);
       expect(p.index, 1);
-      expect(p.workoutElapsed, Duration.zero);
+      expect(p.sectionElapsed, Duration.zero);
       expect(music.calls, [
         'load pre',
         'play',
@@ -96,17 +96,107 @@ void main() {
       await p.seek(const Duration(seconds: 100));
       await p.toggle();
       time += const Duration(minutes: 2);
-      expect(p.workoutElapsed.inSeconds, 8);
+      expect(p.sectionElapsed.inSeconds, 8);
       await p.toggle();
       time += const Duration(seconds: 10);
+      expect(p.sectionElapsed.inSeconds, 18);
       music.canFade = false;
-      await p.startSection(PlaylistKind.post);
+      await p.select(3, continuePlaying: true);
+      expect(p.sectionElapsed, Duration.zero);
       time += const Duration(seconds: 20);
-      expect(p.workoutElapsed.inSeconds, 18);
+      expect(p.sectionElapsed.inSeconds, 20);
       expect(music.calls.where((c) => c.startsWith('fade')).length, 1);
       expect(music.current, 'C1');
     },
   );
+  test(
+    'the projected finish follows workout music only and freezes through cooldown',
+    () async {
+      final start = DateTime(2026, 1, 1, 9);
+      final player = RidePlayer(
+        music,
+        fullQueue(),
+        isSession: true,
+        elapsed: () => time,
+        wallClock: () => start.add(time),
+      );
+      addTearDown(player.dispose);
+      music.canFade = false;
+      await player.toggle();
+      time += const Duration(minutes: 1);
+      music.seconds = 60;
+      await player.sample();
+      expect(player.sectionElapsed.inSeconds, 60);
+      expect(player.sectionRemaining.inSeconds, 180);
+      expect(player.remaining.inSeconds, 900);
+      expect(player.workoutEnd, DateTime(2026, 1, 1, 9, 9));
+
+      await player.startWorkout();
+      expect(player.sectionElapsed, Duration.zero);
+      expect(player.sectionRemaining.inSeconds, 480);
+      time += const Duration(seconds: 20);
+      music.seconds = 20;
+      await player.toggle();
+      time += const Duration(minutes: 1);
+      expect(player.sectionElapsed.inSeconds, 20);
+      expect(player.sectionRemaining.inSeconds, 460);
+      expect(player.workoutEnd, DateTime(2026, 1, 1, 9, 10));
+
+      await player.toggle();
+      await player.seek(const Duration(seconds: 80));
+      expect(player.sectionElapsed.inSeconds, 20);
+      expect(player.sectionRemaining.inSeconds, 400);
+      expect(player.workoutEnd, DateTime(2026, 1, 1, 9, 9));
+      await player.select(2, continuePlaying: true);
+      expect(player.sectionElapsed.inSeconds, 20);
+      expect(player.sectionRemaining.inSeconds, 240);
+      await player.select(3, continuePlaying: true);
+      final finished = start.add(time);
+      expect(player.workoutEnded, isTrue);
+      expect(player.workoutEnd, finished);
+      expect(player.sectionElapsed, Duration.zero);
+      time += const Duration(minutes: 1);
+      music.seconds = 60;
+      await player.sample();
+      expect(player.sectionElapsed.inSeconds, 60);
+      expect(player.sectionRemaining.inSeconds, 180);
+      expect(player.workoutEnd, finished);
+
+      await player.select(2, continuePlaying: true);
+      expect(player.workoutEnded, isFalse);
+      expect(player.sectionElapsed, Duration.zero);
+      expect(player.sectionRemaining.inSeconds, 240);
+      expect(
+        player.workoutEnd,
+        start.add(time).add(const Duration(minutes: 4)),
+      );
+    },
+  );
+
+  test('the end stamp is captured before a manual cooldown wait', () async {
+    final start = DateTime(2026, 1, 1, 9);
+    final player = RidePlayer(
+      music,
+      fullQueue(),
+      elapsed: () => time,
+      wallClock: () => start.add(time),
+      preferences: defaults.withValue(Pref.startPost, false),
+    );
+    addTearDown(player.dispose);
+    await player.select(2, continuePlaying: true);
+    time += const Duration(minutes: 4);
+    music.ended = true;
+    await player.sample();
+    final end = start.add(time);
+    expect(player.waiting, isTrue);
+    expect(player.sectionRemaining, Duration.zero);
+    expect(player.workoutEnd, end);
+    time += const Duration(minutes: 3);
+    await player.toggle();
+    expect(player.kind, PlaylistKind.post);
+    expect(player.workoutEnd, end);
+  });
+
   test('both gates can wait, and Continue starts at the next song', () async {
     p.configure(
       defaults.withValue(Pref.loopPre, false).withValue(Pref.startPost, false),
@@ -127,7 +217,7 @@ void main() {
     await p.sample();
     expect(p.waiting, true);
     expect(p.playing, false);
-    await p.startSection(PlaylistKind.post);
+    await p.toggle();
     expect(p.index, 3);
     expect(p.playing, true);
   });
@@ -153,13 +243,80 @@ void main() {
   test('empty workout skipped and unavailable section start ignored', () async {
     final shortened = RidePlayer(music, [fullQueue().first, fullQueue().last]);
     addTearDown(shortened.dispose);
-    expect(shortened.nextSection, PlaylistKind.post);
-    await shortened.startSection(PlaylistKind.workout);
+    expect(shortened.workoutEnd, isNull);
+    expect(shortened.showWorkoutStart, isFalse);
+    await shortened.startWorkout();
     expect(music.calls, isEmpty);
-    await shortened.startSection(PlaylistKind.post);
+    await shortened.select(1, continuePlaying: true);
     expect(music.current, 'C1');
+    expect(shortened.workoutEnd, isNull);
     expect(shortened.remaining, track('C1').song.duration);
   });
+  test(
+    'a quick Play tap shares one in-flight check across the class',
+    () async {
+      music.granted = true;
+      final gate = music.availabilityDelay = Completer<void>();
+      final check = p.checkBeforePlay();
+      expect(p.checkingTracks, isTrue);
+      expect(p.busy, isFalse);
+      final play = p.toggle();
+      await Future<void>.delayed(Duration.zero);
+      expect(music.calls, isEmpty);
+      expect(music.requests, 0);
+      gate.complete();
+      await Future.wait([check, play]);
+      expect(music.checked, ['pre', 'A1', 'B1', 'C1']);
+      expect(music.calls, ['load pre', 'play']);
+      expect(p.checkingTracks, isFalse);
+    },
+  );
+
+  test(
+    'closing a class stops a pending check after its current request',
+    () async {
+      music.granted = true;
+      final gate = music.availabilityDelay = Completer<void>();
+      final check = p.checkBeforePlay();
+      await Future<void>.delayed(Duration.zero);
+      expect(music.checked, ['pre']);
+      expect(await p.close(), isTrue);
+      gate.complete();
+      await check;
+      expect(music.checked, ['pre']);
+      expect(p.trackProblems, isEmpty);
+      expect(music.calls, isEmpty);
+    },
+  );
+
+  test('a check never asks for permission or starts audio', () async {
+    await p.checkBeforePlay();
+    expect(music.requests, 0);
+    expect(music.checked, isEmpty);
+    expect(p.error, contains('Tap Play'));
+    await p.startWorkout();
+    expect(music.calls, isEmpty);
+    await p.toggle();
+    expect(p.error, isNull);
+    expect(music.playing, isTrue);
+    await p.toggle();
+    await p.startWorkout();
+    expect(music.playing, isFalse);
+    expect(p.index, 0);
+  });
+
+  test(
+    'the disabled check leaves playback manual and skips availability',
+    () async {
+      p.configure(defaults.withValue(Pref.preflight, false));
+      await p.checkBeforePlay();
+      expect(music.calls, isEmpty);
+      await p.toggle();
+      expect(music.checked, isEmpty);
+      expect(music.current, 'pre');
+    },
+  );
+
   test('preflight failures do not start audio and can be retried', () async {
     music.failLoad = true;
     await p.toggle();
@@ -195,7 +352,7 @@ void main() {
   );
   test('session end during transition cannot restart audio', () async {
     await p.toggle();
-    final start = p.startSection(PlaylistKind.workout);
+    final start = p.startWorkout();
     final end = p.close();
     music.fade.complete();
     await Future.wait([start, end]);
@@ -247,7 +404,7 @@ void main() {
       await p.toggle();
       music.seconds = 239;
       await p.sample();
-      final start = p.startSection(PlaylistKind.workout);
+      final start = p.startWorkout();
       music.ended = true;
       music.seconds = 240;
       await p.sample();

@@ -83,14 +83,17 @@ class _MusicTileState extends State<MusicTile> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      s.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                    AnimatedDefaultTextStyle(
+                      duration: AppMotion.duration(context, AppMotion.control),
+                      style: DefaultTextStyle.of(context).style.copyWith(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                         color: widget.selected ? lime : Colors.white,
+                      ),
+                      child: Text(
+                        s.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     Text(
@@ -108,13 +111,16 @@ class _MusicTileState extends State<MusicTile> {
                 style: digits.copyWith(fontSize: 13, color: muted),
               ),
               const SizedBox(width: 10),
-              Icon(
-                widget.single
-                    ? Icons.chevron_right
-                    : widget.selected
-                    ? Icons.check_circle
-                    : Icons.add_circle_outline,
-                color: widget.selected ? lime : aqua,
+              MotionSwap(
+                widget.selected,
+                child: Icon(
+                  widget.single
+                      ? Icons.chevron_right
+                      : widget.selected
+                      ? Icons.check_circle
+                      : Icons.add_circle_outline,
+                  color: widget.selected ? lime : aqua,
+                ),
               ),
             ],
           ),

@@ -89,12 +89,15 @@ class SessionBar extends ConsumerWidget {
                       : p.busy
                       ? null
                       : p.toggle,
-                  icon: Icon(
-                    p.locked
-                        ? Icons.lock_outline
-                        : p.playing
-                        ? Icons.pause
-                        : Icons.play_arrow,
+                  icon: MotionSwap(
+                    (p.locked, p.playing),
+                    child: Icon(
+                      p.locked
+                          ? Icons.lock_outline
+                          : p.playing
+                          ? Icons.pause
+                          : Icons.play_arrow,
+                    ),
                   ),
                 ),
               ],

@@ -151,6 +151,30 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
   @override
   bool get supportsQueue => !kIsWeb && supported;
 
+  List<Map<String, String>> _rows(List<Entry> tracks) {
+    if (!supportsQueue || tracks.isEmpty) throw const LibraryIssue('missing');
+    return [
+      for (final e in tracks)
+        {
+          'id': trackId(e) ?? (throw const LibraryIssue('missing')),
+          'occurrence': e.song.id,
+        },
+    ];
+  }
+
+  @override
+  Future<void> disableRepeat() async {
+    await _call('disableRepeat', {});
+  }
+
+  @override
+  Future<bool> transitionToWorkout(List<Entry> tracks, Duration fade) async =>
+      await _call('startWorkout', {
+        'tracks': _rows(tracks),
+        'seconds': fade.inMilliseconds / 1000,
+      }, seconds: 60) ==
+      true;
+
   @override
   Future<void> loadQueue(
     List<Entry> tracks, {
@@ -158,16 +182,11 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
     required bool repeat,
     required bool inClass,
   }) async {
-    if (!supportsQueue ||
-        start < 0 ||
-        start >= tracks.length ||
-        tracks.any((e) => trackId(e) == null)) {
+    if (start < 0 || start >= tracks.length) {
       throw const LibraryIssue('missing');
     }
     await _call('loadQueue', {
-      'tracks': [
-        for (final e in tracks) {'id': trackId(e), 'occurrence': e.song.id},
-      ],
+      'tracks': _rows(tracks),
       'start': start,
       'repeat': repeat,
       'inClass': inClass,

@@ -27,11 +27,7 @@ class HomeScreen extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    const Icon(
-                      Icons.directions_bike_rounded,
-                      color: lime,
-                      size: 30,
-                    ),
+                    const CycleCoachIcon(size: 36),
                     const SizedBox(width: 10),
                     const Expanded(child: Text('Cycle Coach', style: heading)),
                     IconButton(
