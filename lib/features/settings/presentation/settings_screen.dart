@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'class_focus_settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
@@ -11,6 +12,13 @@ import 'package:cycle_coach/features/backup/backup_screen.dart';
 import 'package:cycle_coach/features/backup/activity.dart';
 import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
+
+final _versionProvider = FutureProvider<String>((ref) async {
+  final info = await PackageInfo.fromPlatform();
+  if (info.version.isEmpty) return 'Version unavailable';
+  final build = info.buildNumber.isEmpty ? '' : ' (${info.buildNumber})';
+  return 'Version ${info.version}$build';
+});
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -524,9 +532,19 @@ class _SettingsState extends ConsumerState<SettingsScreen>
               Icons.info_outline,
               'Version and troubleshooting',
               [
-                const ListTile(
-                  title: Text('Version 0.4.0 (8)'),
-                  subtitle: Text(
+                ListTile(
+                  title: Consumer(
+                    builder: (_, ref, _) => Text(
+                      ref
+                          .watch(_versionProvider)
+                          .when(
+                            data: (label) => label,
+                            loading: () => 'Version…',
+                            error: (_, _) => 'Version unavailable',
+                          ),
+                    ),
+                  ),
+                  subtitle: const Text(
                     'Plan and teach cycling classes with timed cues. Your classes are stored on this device.',
                   ),
                 ),

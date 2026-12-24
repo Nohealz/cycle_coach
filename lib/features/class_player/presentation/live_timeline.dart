@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
+import 'package:cycle_coach/shared/models/cue_card.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
@@ -32,6 +33,25 @@ class LiveTimeline extends StatelessWidget {
   final VoidCallback turnOffRepeat;
   final int? expanded;
   final bool compact;
+
+  List<CueCard> _upcoming(int index) {
+    final cues = p.queue[index].entry.cues;
+    if (cues.isEmpty) return const [];
+    if (index == p.index) {
+      if (cues.last.offset <= p.position) return const [];
+      // Keep an anchored preview steady while reading ahead. The last cue
+      // still closes the row, even while a preview is open.
+      final after = anchor?.index == index ? anchor!.position : p.position;
+      return cues.where((cue) => cue.offset > after).toList(growable: false);
+    }
+    // Earlier pre-workout songs are still ahead on the next pass of a loop.
+    if (p.hasStarted &&
+        index < p.index &&
+        !(p.kind == PlaylistKind.pre && p.repeatsPre)) {
+      return const [];
+    }
+    return cues;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -84,6 +104,7 @@ class LiveTimeline extends StatelessWidget {
         final index = first + row - 1;
         final track = p.queue[index];
         final lead = kind == null && row == 1;
+        final cues = _upcoming(index);
         return MotionSize(
           alignment: Alignment.topCenter,
           child: MotionSwap(
@@ -98,8 +119,9 @@ class LiveTimeline extends StatelessWidget {
                 TimelineTrack(
                   p,
                   index,
-                  expanded: expanded == index,
-                  upcomingAfter: lead ? anchor?.position ?? p.position : null,
+                  expanded: expanded == index && cues.isNotEmpty,
+                  cues: cues,
+                  lead: lead,
                   actions: actions,
                 ),
                 if (index == p.lastPre && p.repeatsPre)

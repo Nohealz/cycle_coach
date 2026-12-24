@@ -205,6 +205,7 @@ void main() {
     music.ended = true;
     await p.sample();
     expect(p.waiting, true);
+    expect(p.hasStarted, isTrue);
     expect(music.playing, false);
     expect(p.position, p.length);
     await p.toggle();
@@ -322,8 +323,10 @@ void main() {
     await p.toggle();
     expect(music.calls, isEmpty);
     expect(p.error, contains('Track pre'));
+    expect(p.hasStarted, isFalse);
     music.failLoad = false;
     await p.toggle();
+    expect(p.hasStarted, isTrue);
     expect(p.playing, true);
     p.configure(defaults.withValue(Pref.awake, false));
     expect(music.awake, false);

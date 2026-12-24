@@ -8,7 +8,7 @@
 - [x] **4 · Dark room** — Blue pre-workout, lime workout and lavender cooldown. Optional dimming, contrast, motion and text controls.
 - [x] **5 · Transitions** — Start Workout, optional pre-workout repeat, per-section automatic starts and a global track advance switch. The default Start Workout fade is three seconds.
 - [x] **6 · Settings** — Music access, artwork, music check, default demo source, playback, shuffle defaults for new classes, screen wake, display, orientation, cue timing, data management, backup, troubleshooting and version. Resetting preferences preserves classes and disconnection.
-- [x] **7 · Teaching tools** — Separate workout clock, planned time remaining, estimated finish, touch lock, live cue editing, configurable automatic return, silent rehearsal, mini player and background options.
+- [x] **7 · Teaching tools** — Separate workout clock, planned time remaining, estimated finish, touch lock, pre-start cue editing, configurable automatic return, silent rehearsal, mini player and background options.
 - [x] **8 · Local verification** — Exercise player state and the channel contract with fakes, test responsive layouts and rehearse the silent Windows preview. The physical checks below are pending.
 
 ## Playback limits

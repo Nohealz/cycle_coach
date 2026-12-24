@@ -159,16 +159,13 @@ class ClassesListScreen extends ConsumerWidget {
                                   : ClassPlayerScreen.checkIntent,
                             ),
                           ),
-                          OutlinedButton.icon(
-                            icon: const Icon(Icons.edit_outlined),
-                            label: const Text('Edit'),
-                            onPressed: live
-                                ? () => notice(
-                                    context,
-                                    'Edit cues from the player. End the session to change the playlist.',
-                                  )
-                                : () => context.push('/create-class?id=$id'),
-                          ),
+                          if (!live)
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.edit_outlined),
+                              label: const Text('Edit'),
+                              onPressed: () =>
+                                  context.push('/create-class?id=$id'),
+                            ),
                           if (!live && !r.entries.every(isDemo))
                             TextButton.icon(
                               onPressed: () =>

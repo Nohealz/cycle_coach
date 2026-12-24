@@ -82,6 +82,7 @@ class RidePlayer extends ChangeNotifier {
       _polling = false,
       _loaded = false,
       _playing = false,
+      _started = false,
       _finished = false,
       _interrupted = false,
       _waiting = false,
@@ -121,6 +122,8 @@ class RidePlayer extends ChangeNotifier {
   Duration get length => entry.song.duration;
   bool get busy => _busy || _closing;
   bool get playing => _playing;
+  // A pause, a section break or returning to the player is still the same ride.
+  bool get hasStarted => _started;
   bool get finished => _finished;
   bool get waiting => _waiting;
   bool get locked => _locked;
@@ -495,6 +498,7 @@ class RidePlayer extends ChangeNotifier {
   }
 
   void _beginClock() {
+    _started = true;
     _playing = true;
     _lastTick = elapsed();
     _sectionStarted = _lastTick;

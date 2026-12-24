@@ -11,7 +11,7 @@ Files contain the class name, song titles, artists, albums, durations, order, se
 ### Recovery and playback
 
 - An open class owns the session until **End class**, including pauses, silent rehearsals and visits to Settings. Class edits are saved normally. File sharing, export, import and recovery writes wait outside that session. An incoming file waits in memory and opens for review after the session ends. If iOS terminates the app, reopen the file.
-- Recently deleted classes and previous versions share a local limit of 40 snapshots or 2 MB. The recovery screen excludes items older than 30 days. Recovery of live cue edits keeps the version from before the first live edit and writes it once the session ends. Force-quitting before then can lose that recovery copy.
+- Recently deleted classes and previous versions share a local limit of 40 snapshots or 2 MB. The recovery screen excludes items older than 30 days. For edits made in the player before starting, recovery keeps the version from before the first edit and writes it once the session ends. Force-quitting before then can lose that recovery copy.
 - **Delete all class data** also erases local recovery history. Exports already saved to Files are independent. Recovery on the same device cannot protect against a lost phone. Automatic cloud backup and device sync are outside this release.
 - The iPhone file size limit is 8 MB. If a whole library is too large, share individual classes. Classes and local history use app storage. Apple handles Files and the [custom document type](https://developer.apple.com/documentation/uniformtypeidentifiers/defining-file-and-data-types-for-your-app) without a dedicated iCloud container.
 

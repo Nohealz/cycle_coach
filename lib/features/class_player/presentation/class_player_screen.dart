@@ -147,6 +147,7 @@ class _StudioState extends ConsumerState<_Studio> {
     p.entry,
     p.locked,
     p.playing,
+    p.hasStarted,
     p.finished,
     p.waiting,
     p.busy,
@@ -385,8 +386,11 @@ class _StudioState extends ConsumerState<_Studio> {
     );
   }
 
+  bool get canEdit => !p.hasStarted && !p.locked && !p.busy && !writing;
+
   Future<void> changeEntry(int i, Future<Entry?> Function(Entry) prompt) async {
-    if (writing || p.locked) return;
+    // An outgoing menu can outlive the row that opened it.
+    if (!canEdit) return;
     final player = p;
     final original = player.queue[i].entry;
     setState(() => writing = true);
@@ -483,7 +487,6 @@ class _StudioState extends ConsumerState<_Studio> {
     final base = Theme.of(context);
     final small = media.size.height - media.padding.vertical < 570;
     final scale = media.textScaler.scale(16) / 16 * prefs.get(Pref.playerSize);
-    final canEdit = !p.locked && !writing;
     final actions = TrackActions(
       toggle: toggleTrack,
       play: playTrack,

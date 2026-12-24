@@ -152,29 +152,99 @@ void main() {
   }
 
   testWidgets(
-    'an open cue editor survives warnings and a track change, then saves to the original song',
+    'editing stays hidden after Play, including pause, section previews and rejoin',
     (t) async {
-      final music = await start(t);
-      await tap(t, 'Workout');
-      await tap(t, 'Climb');
-      await t.enterText(find.byType(TextField).first, 'Push harder');
-      await sample(t, music, 35);
-      await sample(t, music, 230);
-      await sample(t, music, 240, ended: true);
-      await sample(t, music, 12);
-      expect(find.text('Push harder'), findsOneWidget);
-      expect(find.text('Live · Track B1'), findsOneWidget);
-      await tap(t, 'Save');
-      expect(find.text('Back to Live'), findsNothing);
-      expect(music.current, 'B1');
-      expect(music.playing, true);
-      final saved = (await LocalStorageService().load()).first;
-      expect(saved.entries.first.cues.single.title, 'Push harder');
-      expect(saved.entries.elementAt(1).cues.single.title, 'Climb');
+      final music = await launch(t);
+      music.seconds = 5;
+      await tap(t, 'Open player');
+      void expectReadOnly() {
+        for (final label in ['Edit song', 'Edit song theme', 'Cue options']) {
+          expect(find.byTooltip(label), findsNothing);
+        }
+        for (final label in [
+          'Mark cue',
+          'Add cue',
+          'Edit theme',
+          'Edit cue',
+          'Delete cue',
+        ]) {
+          expect(find.text(label), findsNothing);
+        }
+      }
+
+      expect(find.text('Mark cue'), findsOneWidget);
+      expect(find.byTooltip('Edit song theme'), findsOneWidget);
+      await tap(t, 'Play');
+      expectReadOnly();
       await tap(t, 'Post');
+      expectReadOnly();
       await tap(t, 'Climb');
+      expect(find.byType(TextField), findsNothing);
+      expect(music.calls, ['load A1', 'play']);
+      await tap(t, 'Pause');
+      expectReadOnly();
+      await tap(t, 'Back to Live');
+      expectReadOnly();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await tap(t, 'Classes');
+      await tap(t, 'Back to Live');
+      expectReadOnly();
+      await t.tap(find.byTooltip('End class'));
+      await t.pumpAndSettle();
+      await tap(t, 'End class');
+      await tap(t, 'Play');
+      expect(find.byTooltip('Edit song theme'), findsOneWidget);
+      expect(find.text('Mark cue'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a cue-free song stays closed and can still be prepared or played',
+    (t) async {
+      final r = ride('1');
+      final empty = r
+          .replaceEntry(r.entries.first.withCues([]))
+          .replaceEntry(r.entries.elementAt(1).withCues([]));
+      final music = await launch(t, rides: [empty], size: const Size(320, 568));
+      music.seconds = 5;
+      await tap(t, 'Open player');
+      final first = find.byType(TimelineTrack).first;
+      expect(find.text('UPCOMING CUES'), findsNothing);
+      expect(
+        find.descendant(of: first, matching: find.byIcon(Icons.expand_more)),
+        findsNothing,
+      );
+      await t.tap(find.byTooltip('Edit song').first);
+      await t.pumpAndSettle();
+      await tap(t, 'Mark cue');
+      await t.enterText(find.byType(TextField).first, 'Easy spin');
+      await t.enterText(find.byType(TextField).last, '00:30');
+      await tap(t, 'Save');
+      expect(find.text('UPCOMING CUES'), findsOneWidget);
+      await tap(t, 'Play');
+      await sample(t, music, 30);
+      expect(find.text('UPCOMING CUES'), findsNothing);
+      expect(find.byTooltip('Edit song'), findsNothing);
+      expect(
+        find.descendant(of: first, matching: find.byIcon(Icons.expand_more)),
+        findsNothing,
+      );
+      expect(find.textContaining('0 cues'), findsNothing);
+      await tap(t, 'Workout');
+      await tap(t, 'Track B1');
+      expect(find.text('Play this track'), findsNothing);
+      expect(find.byIcon(Icons.expand_more), findsNothing);
+      expect(music.current, 'A1');
+      await t.tap(find.byTooltip('Play this track'));
+      await t.pumpAndSettle();
       await tap(t, 'Cancel');
-      expect(find.text('Back to Live'), findsNothing);
+      expect(music.current, 'A1');
+      await t.tap(find.byTooltip('Play this track'));
+      await t.pumpAndSettle();
+      await tap(t, 'Play now');
+      expect(music.current, 'B1');
+      expect(find.text('UPCOMING CUES'), findsNothing);
       await tap(t, 'Pause');
     },
   );
@@ -184,16 +254,16 @@ void main() {
     (t) async {
       final music = await start(t);
       await tap(t, 'Workout');
-      expect(find.byTooltip('Cue options'), findsOneWidget);
+      expect(find.byKey(const ValueKey('cue-A1-cue')), findsOneWidget);
       await tap(t, 'Track B1');
-      expect(find.byTooltip('Cue options'), findsOneWidget);
+      expect(find.byTooltip('Cue options'), findsNothing);
       expect(find.byKey(const ValueKey('cue-B1-cue')), findsOneWidget);
       expect(find.byKey(const ValueKey('cue-A1-cue')), findsNothing);
       await tap(t, 'Track A1');
-      expect(find.byTooltip('Cue options'), findsOneWidget);
+      expect(find.byTooltip('Cue options'), findsNothing);
       expect(find.byKey(const ValueKey('cue-A1-cue')), findsOneWidget);
       await tap(t, 'Track A1');
-      expect(find.byTooltip('Cue options'), findsNothing);
+      expect(find.byKey(const ValueKey('cue-A1-cue')), findsNothing);
       expect(music.calls, ['load A1', 'play']);
       await tap(t, 'Pause');
     },
@@ -334,9 +404,9 @@ void main() {
       await tap(t, 'Track A1');
       await tap(t, 'Track B1');
       expect(find.text('UPCOMING CUES'), findsNothing);
-      expect(find.byTooltip('Cue options'), findsOneWidget);
+      expect(find.byKey(const ValueKey('cue-B1-cue')), findsOneWidget);
       await tap(t, 'Track B1');
-      expect(find.byTooltip('Cue options'), findsNothing);
+      expect(find.byKey(const ValueKey('cue-B1-cue')), findsNothing);
       await tap(t, 'Track B1');
       await tap(t, 'Back to Live');
       expect(find.text('UPCOMING CUES'), findsOneWidget);
@@ -349,8 +419,13 @@ void main() {
   testWidgets(
     'Mark cue snapshots the current second and the slider only edits the draft',
     (t) async {
-      final music = await start(t);
-      await sample(t, music, 17);
+      final music = await launch(t);
+      await tap(t, 'Open player');
+      final player = t
+          .widget<TimelineTrack>(find.byType(TimelineTrack).first)
+          .p;
+      await player.seek(const Duration(seconds: 17));
+      await t.pumpAndSettle();
       await tap(t, 'Mark cue');
       final slider = find.byKey(const ValueKey('cue-time-slider'));
       final field = find.byType(TextField).last;
@@ -358,8 +433,7 @@ void main() {
       expect(timestamp(), '00:17');
       expect(t.widget<Slider>(slider).value, 17);
       expect(t.widget<Slider>(slider).divisions, 239);
-      await sample(t, music, 27);
-      expect(timestamp(), '00:17');
+      expect(player.position.inSeconds, 17);
       await t.enterText(find.byType(TextField).first, 'Out of the saddle');
       await t.enterText(field, '01:15');
       await t.pumpAndSettle();
@@ -379,13 +453,12 @@ void main() {
       await tap(t, 'Save');
       final first = (await LocalStorageService().load()).first.entries.first;
       expect(first.cues.last.offset.inSeconds, 239);
-      expect(music.calls, ['load A1', 'play']);
-      expect(music.playing, isTrue);
+      expect(player.position.inSeconds, 17);
+      expect(music.calls, isEmpty);
       await tap(t, 'Workout');
       await tap(t, 'Out of the saddle');
       expect(t.widget<Slider>(slider).value, 239);
       await tap(t, 'Cancel');
-      await tap(t, 'Pause');
     },
   );
 
@@ -476,10 +549,19 @@ void main() {
       ]) {
         final previous = music.current;
         await tap(t, kind);
-        await tap(t, 'Play this track');
+        Future<void> choose() async {
+          if (kind == 'Pre') {
+            await t.tap(find.byTooltip('Play this track'));
+            await t.pumpAndSettle();
+          } else {
+            await tap(t, 'Play this track');
+          }
+        }
+
+        await choose();
         await tap(t, 'Cancel');
         expect(music.current, previous);
-        await tap(t, 'Play this track');
+        await choose();
         await tap(t, 'Play now');
         expect(music.current, id);
         expect(music.playing, true);
@@ -488,9 +570,10 @@ void main() {
     },
   );
   testWidgets(
-    'live themes persist independently of cue edits and never reload audio',
+    'pre-start themes persist independently of cue edits without starting audio',
     (t) async {
-      final music = await start(t);
+      final music = await launch(t);
+      await tap(t, 'Open player');
       await t.tap(find.byTooltip('Edit song theme'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).first, 'Climbing');
@@ -504,13 +587,12 @@ void main() {
       final saved = (await LocalStorageService().load()).first.entries.first;
       expect(saved.theme, 'Climbing');
       expect(saved.cues.single.title, 'Seated');
-      expect(music.calls, ['load A1', 'play']);
-      await tap(t, 'Pause');
+      expect(music.calls, isEmpty);
     },
   );
 
   testWidgets(
-    'consumed cues roll away, seeking restores them and history remains in the section browser',
+    'the last cue closes the row in both views and seeking back restores it',
     (t) async {
       final r = ride('1');
       final first = r.entries.first.withCues([
@@ -527,10 +609,14 @@ void main() {
       await sample(t, music, 45);
       expect(past, findsNothing);
       expect(find.byKey(const ValueKey('cue-A1-second')), findsOneWidget);
-      await sample(t, music, 61);
+      await sample(t, music, 60);
       expect(find.byKey(const ValueKey('cue-A1-second')), findsNothing);
+      expect(find.text('UPCOMING CUES'), findsNothing);
+      await tap(t, 'Track A1');
+      expect(find.text('UPCOMING CUES'), findsNothing);
       await tap(t, 'Workout');
-      expect(past, findsOneWidget);
+      expect(past, findsNothing);
+      expect(find.byKey(const ValueKey('cue-A1-second')), findsNothing);
       await tap(t, 'Back to Live');
       await sample(t, music, 10);
       expect(past, findsOneWidget);

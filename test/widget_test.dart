@@ -1,4 +1,5 @@
 import 'widget_helpers.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:cycle_coach/features/class_player/presentation/cue_display.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSearchTextField;
@@ -409,12 +410,11 @@ void main() {
     },
   );
   testWidgets(
-    'saving a preview cue returns immediately without changing playback',
+    'saving a pre-start cue returns immediately without starting playback',
     (t) async {
       final music = await launch(t);
       music.seconds = 5;
       await tap(t, 'Open player');
-      await tap(t, 'Play');
       await tap(t, 'Post');
       await tap(t, 'Climb');
       await t.enterText(find.byType(TextField).first, 'Cool down');
@@ -426,9 +426,8 @@ void main() {
       expect(find.text('Back to Live'), findsNothing);
       expect(find.text('NOW'), findsNothing);
       expect(find.text('NEXT CUE'), findsOneWidget);
-      expect(music.calls, ['load A1', 'play']);
-      expect(music.playing, true);
-      await tap(t, 'Pause');
+      expect(music.calls, isEmpty);
+      expect(music.playing, false);
     },
   );
   testWidgets(
@@ -505,10 +504,18 @@ void main() {
   testWidgets(
     'settings groups expand independently and keep backup reachable',
     (t) async {
+      PackageInfo.setMockInitialValues(
+        appName: 'Cycle Coach',
+        packageName: 'cycle_coach',
+        version: '0.5.0',
+        buildNumber: '124',
+        buildSignature: '',
+      );
       await launch(t);
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await tap(t, 'About Cycle Coach');
+      expect(find.text('Version 0.5.0 (124)'), findsOneWidget);
       expect(find.text('Troubleshooting'), findsOneWidget);
       expect(find.text('Missing music'), findsNothing);
       await tap(t, 'Troubleshooting');

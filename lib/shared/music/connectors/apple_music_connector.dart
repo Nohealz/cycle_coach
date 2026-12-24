@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:cycle_coach/shared/services/apple_music_auth_service.dart';
 import 'package:cycle_coach/shared/models/song.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
@@ -54,7 +55,16 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
     if (!supported) throw const LibraryIssue('bridge');
     if (kIsWeb) {
       final token = await auth.developerToken();
-      await _call('configure', {'token': token}, seconds: 20);
+      final config = <String, String>{'token': token};
+      try {
+        final info = await PackageInfo.fromPlatform();
+        config['build'] = info.buildNumber.isEmpty
+            ? info.version
+            : info.buildNumber;
+      } catch (_) {
+        // The library should still open if a web host omits version.json.
+      }
+      await _call('configure', config, seconds: 20);
     }
     final access = await _call('authorize', {}, seconds: 120);
     if (!kIsWeb && access != 'authorized') {

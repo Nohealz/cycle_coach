@@ -26,13 +26,21 @@ function fixture() {
     async pause(){this.playbackState=2;},
     async stop(){this.playbackState=0;}
   };
-  const MusicKit={configure:async()=>{},getInstance:()=>player,
+  const MusicKit={configure:async({app})=>{player.app=app;},getInstance:()=>player,
     PlaybackStates:{stopped:0,playing:1,paused:2,ended:5}};
   const window={MusicKit};
   vm.runInNewContext(readFileSync(path.join(__dirname,'../web/music_kit_helper.js'),'utf8'),{window,MusicKit});
   const call=async (method,args={})=>JSON.parse(await window.cycleCoachMusicKit.call(method,JSON.stringify(args)));
   return {call,player,requests};
 }
+
+test('uses the deployed build metadata and tolerates an absent version file',async()=>{
+  const {call,player}=fixture();
+  await call('configure',{token:'simulated',build:'132'});
+  assert.equal(player.app.build,'132');
+  await call('configure',{token:'refreshed'});
+  assert.equal(player.app.build,'unknown');
+});
 
 test('browses approved library and treats search text as data',async()=>{
   const {call,requests}=fixture();
