@@ -189,6 +189,7 @@ void main() {
     'iOS queue requires opt-in and gain changes only apply to local playback',
     () async {
       final loads = <bool>[];
+      final classes = <bool>[];
       final fades = <int>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
@@ -199,6 +200,7 @@ void main() {
             };
           case 'load':
             loads.add(call.arguments['background'] as bool);
+            classes.add(call.arguments['inClass'] as bool);
             return loads.length == 1 ? 'local' : null;
           case 'fade':
             fades.add(call.arguments['milliseconds'] as int);
@@ -215,11 +217,12 @@ void main() {
       await music.fadeOut(const Duration(seconds: 3));
       await music.stop();
       expect(music.canFade, false);
-      music.useBackgroundPlayback(true);
+      music.useBackgroundPlayback(true, inClass: true);
       await music.load(track);
       expect(music.canFade, false);
       await music.fadeOut(const Duration(seconds: 3));
       expect(loads, [false, true]);
+      expect(classes, [false, true]);
       expect(fades, [3000]);
     },
   );

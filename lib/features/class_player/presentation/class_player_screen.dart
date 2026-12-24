@@ -9,6 +9,7 @@ import 'package:cycle_coach/shared/models/cue_card.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 import '../domain/live_session.dart';
+import 'package:cycle_coach/features/backup/activity.dart';
 import 'controls.dart';
 import '../domain/live_return.dart';
 import 'live_timeline.dart';
@@ -50,7 +51,9 @@ class ClassPlayerScreen extends ConsumerWidget {
             }
 
             if (live == null) {
-              WidgetsBinding.instance.addPostFrameCallback((_) => start());
+              if (ref.watch(activityProvider) == Activity.idle) {
+                WidgetsBinding.instance.addPostFrameCallback((_) => start());
+              }
               return const Scaffold(
                 body: Center(child: CircularProgressIndicator()),
               );

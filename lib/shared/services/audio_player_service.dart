@@ -236,7 +236,7 @@ class RidePlayer extends ChangeNotifier {
     if (_aborted || demo) return;
     if (disconnected) throw const LibraryIssue('disconnected');
     if (_loaded) return;
-    if (entry.song.source != music.source || !music.supported) {
+    if (music.trackId(entry) == null || !music.supported) {
       throw const LibraryIssue('missing');
     }
     await music.authorize();
@@ -246,6 +246,7 @@ class RidePlayer extends ChangeNotifier {
         isSession &&
             _preferences.get(Pref.background) &&
             _preferences.get(Pref.systemQueue),
+        inClass: isSession,
       );
     }
     _loaded = true;

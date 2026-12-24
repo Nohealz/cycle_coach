@@ -1,0 +1,98 @@
+{
+  "format": "cycle-coach",
+  "version": 2,
+  "rides": [
+    {
+      "id": "cycle-coach-rehearsal",
+      "name": "Studio sound check",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+      "shufflePre": false,
+      "shufflePost": false,
+      "pre": [
+        {
+          "song": {
+            "id": "demo-1",
+            "title": "Doors open",
+            "artist": "Silent rehearsal",
+            "duration": 15,
+            "source": "demo"
+          },
+          "theme": "Welcome",
+          "cues": [
+            {
+              "id": "cue-1-0",
+              "title": "Check the room",
+              "offset": 0
+            }
+          ]
+        }
+      ],
+      "workout": [
+        {
+          "song": {
+            "id": "demo-2",
+            "title": "First light",
+            "artist": "Silent rehearsal",
+            "duration": 30,
+            "source": "demo"
+          },
+          "theme": "Find your rhythm",
+          "cues": [
+            {
+              "id": "cue-2-0",
+              "title": "Settle in",
+              "offset": 0
+            },
+            {
+              "id": "cue-2-1",
+              "title": "Pick up the pace",
+              "offset": 15
+            }
+          ]
+        },
+        {
+          "song": {
+            "id": "demo-3",
+            "title": "Horizon",
+            "artist": "Silent rehearsal",
+            "duration": 30,
+            "source": "demo"
+          },
+          "theme": "The climb",
+          "cues": [
+            {
+              "id": "cue-3-0",
+              "title": "Build resistance",
+              "offset": 0
+            },
+            {
+              "id": "cue-3-1",
+              "title": "Hold steady",
+              "offset": 15
+            }
+          ]
+        }
+      ],
+      "post": [
+        {
+          "song": {
+            "id": "demo-4",
+            "title": "Home stretch",
+            "artist": "Silent rehearsal",
+            "duration": 15,
+            "source": "demo"
+          },
+          "theme": "Cool down",
+          "cues": [
+            {
+              "id": "cue-4-0",
+              "title": "Ease back",
+              "offset": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -151,9 +151,10 @@ class AppleMusicConnector
       await _call('available', {'id': e.song.appleMusicId}) == true;
   @override
   bool get canFade => _canFade;
-  bool _canFade = false, _background = false;
+  bool _canFade = false, _background = false, _inClass = false;
   @override
-  void useBackgroundPlayback(bool enabled) {
+  void useBackgroundPlayback(bool enabled, {bool inClass = false}) {
+    _inClass = inClass;
     _background = enabled;
   }
 
@@ -172,6 +173,7 @@ class AppleMusicConnector
     final result = await _call('load', {
       'id': e.song.appleMusicId,
       'background': _background,
+      'inClass': _inClass,
     }, seconds: 30);
     _canFade = result == 'local';
   }

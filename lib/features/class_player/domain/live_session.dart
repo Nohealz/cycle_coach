@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'package:cycle_coach/features/backup/activity.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:cycle_coach/features/classes/data/class_repo.dart';
@@ -15,6 +16,7 @@ final sessionProvider = StateNotifierProvider<SessionController, LiveSession?>((
     ref.watch(musicProvider),
     ref.watch(rehearsalTimeProvider),
     ref.read(preferencesProvider),
+    ref.read(activityProvider.notifier),
   );
   ref.listen(preferencesProvider, (_, prefs) => controller.configure(prefs));
   return controller;
@@ -33,9 +35,11 @@ class LiveSession {
 /// Routes only attach to this session. Closing a route never stops a ride.
 class SessionController extends StateNotifier<LiveSession?>
     with WidgetsBindingObserver {
-  SessionController(this.music, this.elapsed, this.preferences) : super(null) {
+  SessionController(this.music, this.elapsed, this.preferences, this.activity)
+    : super(null) {
     WidgetsBinding.instance.addObserver(this);
   }
+  final LibraryActivity activity;
   final MusicConnector music;
   final Duration Function() elapsed;
   Preferences preferences;
@@ -47,6 +51,7 @@ class SessionController extends StateNotifier<LiveSession?>
 
   LiveSession? open(Ride ride, {required bool silent}) {
     if (_closing || state != null || ride.entries.isEmpty) return null;
+    if (!activity.beginSession()) return null;
     final player = RidePlayer(
       music,
       buildQueue(ride),
@@ -66,6 +71,7 @@ class SessionController extends StateNotifier<LiveSession?>
     try {
       if (!await target.player.close() || !mounted) return false;
       state = null;
+      activity.endSession();
       // ListenableBuilders detach during the next frame.
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => target.player.dispose(),

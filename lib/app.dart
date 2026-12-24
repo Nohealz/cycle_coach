@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'shared/theme/app_theme.dart';
 import 'app_router.dart';
+import 'features/backup/file_inbox.dart';
 import 'shared/settings/preferences.dart';
 
 class App extends ConsumerWidget {
@@ -44,7 +45,10 @@ class App extends ConsumerWidget {
               ? Stack(
                   fit: StackFit.expand,
                   children: [
-                    child!,
+                    FileInbox(
+                      navigatorKey: router.routerDelegate.navigatorKey,
+                      child: child!,
+                    ),
                     if (prefs.get(Pref.dim))
                       const IgnorePointer(
                         child: ColoredBox(color: Color(0x50000000)),

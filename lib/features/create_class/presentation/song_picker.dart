@@ -41,7 +41,7 @@ class _PickerState extends ConsumerState<SongPicker>
   bool get preview => music.source == 'preview';
   bool get connected => access == LibraryAccess.authorized;
   String keyOf(Entry e) =>
-      '${e.song.source}/${e.song.appleMusicId ?? e.song.title}';
+      '${e.song.source}/${music.trackId(e) ?? e.song.title}';
 
   @override
   void initState() {
@@ -300,7 +300,7 @@ class _PickerState extends ConsumerState<SongPicker>
               ? 'Library access is off'
               : preview
               ? 'Try the music library'
-              : 'Connect Apple Music',
+              : 'Connect ${music.displayName}',
           style: heading.copyWith(fontSize: 28),
         ),
         const SizedBox(height: 12),
@@ -517,7 +517,7 @@ class _PickerState extends ConsumerState<SongPicker>
     final name = demo
         ? 'Demo tracks'
         : connected
-        ? (preview ? 'Test library' : 'Apple Music')
+        ? music.displayName
         : 'Add songs';
     return Scaffold(
       appBar: AppBar(

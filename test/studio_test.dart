@@ -29,7 +29,7 @@ class LocalMusic extends FakeMusic implements SectionAudio {
   }
 
   @override
-  void useBackgroundPlayback(bool enabled) {}
+  void useBackgroundPlayback(bool enabled, {bool inClass = false}) {}
 }
 
 const defaults = Preferences();

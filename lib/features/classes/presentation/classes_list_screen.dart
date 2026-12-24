@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../backup/backup_screen.dart';
+import '../../backup/class_files.dart';
+import '../../backup/activity.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
@@ -15,6 +17,7 @@ class ClassesListScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final classes = ref.watch(classesProvider);
     final active = ref.watch(sessionProvider);
+    final idle = ref.watch(activityProvider) == Activity.idle;
     final repo = ref.read(classesProvider.notifier);
     return Scaffold(
       bottomNavigationBar: const SessionBar(),
@@ -24,7 +27,7 @@ class ClassesListScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: 'Back up or restore',
-            onPressed: classes.hasValue
+            onPressed: classes.hasValue && idle
                 ? () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const BackupScreen()),
@@ -78,7 +81,9 @@ class ClassesListScreen extends ConsumerWidget {
                             tooltip: 'Class options',
                             onSelected: (action) async {
                               try {
-                                if (action == 'duplicate') {
+                                if (action == 'share') {
+                                  await shareClass(context, ref, r);
+                                } else if (action == 'duplicate') {
                                   await repo.save(
                                     r.duplicate('${r.name} (copy)'),
                                   );
@@ -105,12 +110,18 @@ class ClassesListScreen extends ConsumerWidget {
                                 }
                               }
                             },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(
+                            itemBuilder: (_) => [
+                              if (ref.read(classFilesProvider).supported)
+                                PopupMenuItem(
+                                  value: 'share',
+                                  enabled: idle,
+                                  child: const Text('Share class'),
+                                ),
+                              const PopupMenuItem(
                                 value: 'duplicate',
                                 child: Text('Duplicate'),
                               ),
-                              PopupMenuItem(
+                              const PopupMenuItem(
                                 value: 'delete',
                                 child: Text('Delete'),
                               ),
@@ -168,120 +179,6 @@ class ClassesListScreen extends ConsumerWidget {
               },
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-class BackupScreen extends ConsumerStatefulWidget {
-  const BackupScreen({super.key});
-  @override
-  ConsumerState<BackupScreen> createState() => _BackupState();
-}
-
-class _BackupState extends ConsumerState<BackupScreen> {
-  final input = TextEditingController();
-  bool busy = false;
-  @override
-  void dispose() {
-    input.dispose();
-    super.dispose();
-  }
-
-  Future<void> restore() async {
-    if (busy) return;
-    late List<Ride> rides;
-    try {
-      rides = decodeLibrary(input.text.trim());
-    } catch (_) {
-      notice(context, 'This is not a valid Cycle Coach backup.');
-      return;
-    }
-    if (rides.isEmpty) {
-      notice(context, 'This backup contains no classes.');
-      return;
-    }
-    if (!await confirm(
-          context,
-          'Restore ${rides.length} classes?',
-          'They will be added as separate copies. Existing classes will stay intact.',
-          'Restore',
-        ) ||
-        !mounted) {
-      return;
-    }
-    setState(() => busy = true);
-    try {
-      await ref.read(classesProvider.notifier).importCopies(rides);
-      if (mounted) {
-        notice(context, 'Classes restored.');
-        Navigator.pop(context);
-      }
-    } catch (_) {
-      if (mounted) {
-        notice(context, 'Could not restore. Check available storage.');
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final rides = ref.watch(classesProvider).requireValue;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Backup & restore')),
-      body: PageBody(
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            const Text('Back up this device', style: heading),
-            const SizedBox(height: 10),
-            const Text(
-              'Copy your class names, track references and cues into a private text file. Audio and sign-in details are excluded. Track references may need relinking on another device.',
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.copy),
-              label: Text('Copy backup (${rides.length})'),
-              onPressed: rides.isEmpty
-                  ? null
-                  : () async {
-                      try {
-                        await Clipboard.setData(
-                          ClipboardData(text: encodeLibrary(rides)),
-                        );
-                        if (context.mounted) {
-                          notice(
-                            context,
-                            'Copied. Paste into a file to keep your backup.',
-                          );
-                        }
-                      } catch (_) {
-                        if (context.mounted) {
-                          notice(context, 'Clipboard access failed.');
-                        }
-                      }
-                    },
-            ),
-            const SizedBox(height: 32),
-            const Text('Restore a backup', style: heading),
-            const SizedBox(height: 14),
-            TextField(
-              controller: input,
-              maxLines: 6,
-              autocorrect: false,
-              decoration: const InputDecoration(
-                hintText: 'Paste your backup text here',
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: busy ? null : restore,
-              child: const Text('Review backup'),
-            ),
-          ],
         ),
       ),
     );

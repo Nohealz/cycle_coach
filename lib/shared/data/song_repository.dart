@@ -11,10 +11,12 @@ String? trackProblem(Entry entry, MusicConnector music) {
     return 'Cue outside track length';
   }
   if (isDemo(entry)) return null;
-  if (s.source != music.source || s.appleMusicId == null) {
+  if (music.trackId(entry) == null) {
     return 'Relink this track to your library';
   }
-  if (!music.supported) return 'Apple Music is unavailable on this device';
+  if (!music.supported) {
+    return '${music.displayName} is unavailable on this device';
+  }
   return null;
 }
 

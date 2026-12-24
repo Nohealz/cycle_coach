@@ -1,5 +1,7 @@
 # Cycle Coach beta checklist
 
+For the new library and playback changes, also run the [class file and interruption checks](class-files-and-music.md#iphone-acceptance-checks) on an actual device.
+
 ## Windows to TestFlight
 
 1. Rehearse locally in the [phone preview](../README.md#local-iphone-preview-on-windows) and run the Flutter and Node checks from the README. The preview needs no Apple credentials.
@@ -10,6 +12,10 @@
 6. Under **Distribution → App Store Connect**, enable [App Store Connect publishing](https://docs.codemagic.io/flutter-publishing/publishing-to-app-store/) using the same integration. Keep **Submit to App Store review** off. For internal testing alone you can also turn off **Submit to TestFlight beta review**. Confirm the intended audience in TestFlight before starting a build. Apple's internal distribution settings can share new builds even when Codemagic's **Distribute to beta groups** option is off.
 7. Review and commit the intended files, then push the chosen branch when ready to distribute. Check build triggers first. For a manual run select the pushed branch and correct commit in Codemagic. A successful publishing run sends the build to Apple. Local edits alone never reach Codemagic.
 8. In **App Store Connect → Cycle Coach App → TestFlight → iOS**, wait for processing and handle any compliance prompts accurately. Confirm the new version and build number. Under **Internal Testing → CB CycleCoach Beta → Builds**, verify delivery. If missing after processing, [add the build to the group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers). Install from TestFlight and rehearse on an iPhone before teaching.
+
+### TestFlight encryption question
+
+The iPhone app declares [`ITSAppUsesNonExemptEncryption`](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption) as `false` in [Runner/Info.plist](../ios/Runner/Info.plist). The current iOS implementation relies on Apple's media frameworks and uses no non-exempt encryption. This lets App Store Connect apply the answer to each new upload automatically. Recheck the declaration if the app or a dependency introduces new encryption.
 
 ### Which Apple credentials are needed?
 

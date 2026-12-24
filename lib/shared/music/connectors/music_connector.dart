@@ -49,7 +49,28 @@ abstract interface class DeviceLibrary {
 abstract interface class SectionAudio {
   bool get canFade;
   Future<void> fadeOut(Duration duration);
-  void useBackgroundPlayback(bool enabled);
+  void useBackgroundPlayback(bool enabled, {bool inClass = false});
+}
+
+/// Only the active connector may resolve its own library references. A song
+/// can never fall through to an ID belonging to another provider.
+extension MusicIdentity on MusicConnector {
+  String get displayName => switch (source) {
+    'preview' => 'Test library',
+    'spotify' => 'Spotify',
+    _ => 'Apple Music',
+  };
+
+  String? trackId(Entry entry) {
+    final song = entry.song;
+    if (source != song.source) return null;
+    final id = switch (source) {
+      'spotify' => song.spotifyId,
+      'apple-ios' || 'apple-web' || 'preview' => song.appleMusicId,
+      _ => null,
+    };
+    return id == null || id.trim().isEmpty ? null : id;
+  }
 }
 
 abstract interface class MusicConnector {

@@ -9,6 +9,7 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    ClassFiles.shared.register(engineBridge.applicationRegistrar.messenger())
     let channel = FlutterMethodChannel(name: "cycle_coach/apple_music",
                                        binaryMessenger: engineBridge.applicationRegistrar.messenger())
     channel.setMethodCallHandler { [library] call, reply in
@@ -68,6 +69,8 @@ private enum LibraryQuery {
 // Only use it with unprotected assets exposed by the authorized music library.
 private final class LocalTrack {
   private let audio: AVPlayer
+  private let inClass: Bool
+  private var restoreAlertPreference: Bool?
   private var observation: NSKeyValueObservation?
   private var prepared: ((Bool) -> Void)?
   private var active = false
@@ -75,7 +78,8 @@ private final class LocalTrack {
   private var fadeTimer: Timer?
   private var fadeReply: FlutterResult?
 
-  init(url: URL) {
+  init(url: URL, inClass: Bool) {
+    self.inClass = inClass
     audio = AVPlayer(url: url)
     audio.actionAtItemEnd = .pause
   }
@@ -104,14 +108,36 @@ private final class LocalTrack {
   func play() throws {
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(.playback)
-    try session.setActive(true)
+    // A preference for our own AVPlayer session. Calls shown full screen,
+    // accepted calls and other apps' audio sessions are outside our control.
+    if #available(iOS 14.5, *), inClass, restoreAlertPreference == nil {
+      let previous = session.prefersNoInterruptionsFromSystemAlerts
+      do {
+        try session.setPrefersNoInterruptionsFromSystemAlerts(true)
+        restoreAlertPreference = previous
+      } catch { /* An unsupported preference must not prevent playback. */ }
+    }
+    do {
+      try session.setActive(true)
+    } catch {
+      restoreAlerts()
+      throw error
+    }
     active = true
     audio.volume = 1
     audio.play()
   }
 
+  private func restoreAlerts() {
+    if #available(iOS 14.5, *), let value = restoreAlertPreference {
+      try? AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(value)
+      restoreAlertPreference = nil
+    }
+  }
+
   func pause() {
     audio.pause()
+    restoreAlerts()
     finishFade()
   }
 
@@ -366,7 +392,7 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
             self.prepareQueue(song, system: system, reply: reply)
             return
           }
-          let track = LocalTrack(url: url)
+          let track = LocalTrack(url: url, inClass: args["inClass"] as? Bool == true)
           self.local = track
           track.prepare { ready in
             guard request == self.generation else { fail("cancelled"); return }

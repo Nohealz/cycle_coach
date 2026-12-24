@@ -422,6 +422,102 @@ void main() {
       expect(music.calls, ['load A1', 'play', 'stop']);
     },
   );
+  testWidgets('settings open as a compact overview on a small phone', (
+    t,
+  ) async {
+    await launch(t, size: const Size(320, 568));
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+
+    for (final title in [
+      'Music & connections',
+      'Playback',
+      'Coaching cues',
+      'Display & accessibility',
+      'Library & data',
+      'About Cycle Coach',
+    ]) {
+      expect(find.text(title).hitTestable(), findsOneWidget);
+    }
+    expect(find.byType(SwitchListTile), findsNothing);
+    expect(find.text('Delete all class data'), findsNothing);
+    expect(find.text('Troubleshooting'), findsNothing);
+
+    await tap(t, 'Coaching cues');
+    await tap(t, 'Pulse before a cue');
+    expect(find.text('Pulse begins'), findsNothing);
+    expect(find.text('Animate cue changes'), findsOneWidget);
+    await tap(t, 'Coaching cues');
+    expect(find.text('Animate cue changes'), findsNothing);
+    await tap(t, 'Coaching cues');
+    expect(find.text('Pulse begins'), findsNothing);
+    expect(find.text('Animate cue changes'), findsOneWidget);
+
+    await t.tap(find.byType(BackButton).first);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    expect(find.byType(SwitchListTile), findsNothing);
+    await tap(t, 'Coaching cues');
+    expect(find.text('Pulse begins'), findsNothing);
+    expect(find.text('Animate cue changes'), findsOneWidget);
+  });
+
+  testWidgets(
+    'settings groups expand independently and keep backup reachable',
+    (t) async {
+      await launch(t);
+      await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      await tap(t, 'About Cycle Coach');
+      expect(find.text('Troubleshooting'), findsOneWidget);
+      expect(find.text('Missing music'), findsNothing);
+      await tap(t, 'Troubleshooting');
+      expect(find.text('Missing music'), findsOneWidget);
+      await tap(t, 'Library & data');
+      expect(find.text('Missing music'), findsOneWidget);
+      await tap(t, 'Back up or restore');
+      expect(find.text('Copy backup (2)'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Back up or restore'), findsOneWidget);
+      await tap(t, 'Library & data');
+      expect(find.text('Delete all class data'), findsNothing);
+      expect(find.text('Missing music'), findsOneWidget);
+      await tap(t, 'About Cycle Coach');
+      expect(find.text('Troubleshooting'), findsNothing);
+    },
+  );
+
+  testWidgets('display settings can be changed without interrupting a class', (
+    t,
+  ) async {
+    final music = await launch(t);
+    music.seconds = 6;
+    await tap(t, 'Open player');
+    await tap(t, 'Play');
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    await tap(t, 'Display & accessibility');
+    expect(music.awake, isTrue);
+    await tap(t, 'Keep screen awake during class');
+    expect(music.awake, isFalse);
+    await tap(t, 'Studio dim mode');
+    await tap(t, 'Reduce motion');
+    expect(
+      MediaQuery.disableAnimationsOf(t.element(find.text('Reduce motion'))),
+      isTrue,
+    );
+    await tap(t, 'Display & accessibility');
+    expect(find.text('Studio dim mode'), findsNothing);
+    expect(music.calls, ['load A1', 'play']);
+    await t.tap(find.byTooltip('Pause live class'));
+    await t.pumpAndSettle();
+    expect(music.playing, isFalse);
+  });
+
   testWidgets(
     'settings disconnect is local and reconnect preserves the class list',
     (t) async {
@@ -429,6 +525,7 @@ void main() {
       music.granted = true;
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
+      await tap(t, 'Music & connections');
       await tap(t, 'Disconnect');
       await t.tap(find.text('Disconnect').last);
       await t.pumpAndSettle();
@@ -609,6 +706,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
+      await tap(t, 'Playback');
       await tap(t, 'Continue in background');
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await t.pumpAndSettle();
