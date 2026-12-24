@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:cycle_coach/features/create_class/presentation/song_theme.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
 import 'package:cycle_coach/shared/models/cue_card.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
@@ -173,13 +174,16 @@ Future<CueCard?> cueForm(
   Entry entry,
   Duration position, {
   CueCard? cue,
+  RidePlayer? live,
 }) => showDialog<CueCard>(
   context: context,
-  builder: (_) => _CueForm(entry, position, cue),
+  barrierDismissible: live == null,
+  builder: (_) => _CueForm(entry, position, cue, live),
 );
 
 class _CueForm extends StatefulWidget {
-  const _CueForm(this.entry, this.position, this.cue);
+  const _CueForm(this.entry, this.position, this.cue, this.live);
+  final RidePlayer? live;
   final Entry entry;
   final Duration position;
   final CueCard? cue;
@@ -225,7 +229,13 @@ class _FormState extends State<_CueForm> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.cue == null ? 'Add cue' : 'Edit cue'),
+    title: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(widget.cue == null ? 'Add cue' : 'Edit cue'),
+        if (widget.live != null) _PlaybackStatus(widget.live!),
+      ],
+    ),
     scrollable: true,
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -256,6 +266,92 @@ class _FormState extends State<_CueForm> {
       ),
       FilledButton(onPressed: save, child: const Text('Save')),
     ],
+  );
+}
+
+class _PlaybackStatus extends StatelessWidget {
+  const _PlaybackStatus(this.p);
+  final RidePlayer p;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: p,
+    builder: (_, _) {
+      final label = p.finished
+          ? 'Finished'
+          : !p.playing
+          ? 'Paused'
+          : p.demo
+          ? 'Rehearsing'
+          : 'Live';
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            Icon(
+              p.playing ? Icons.graphic_eq : Icons.pause,
+              color: aqua,
+              size: 16,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '$label · ${p.entry.displayTitle}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, color: aqua),
+              ),
+            ),
+            Text(
+              durationToMMSS(p.length - p.position),
+              style: digits.copyWith(fontSize: 13),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+Future<String?> editSongTheme(
+  BuildContext context,
+  Entry entry,
+  RidePlayer player,
+) {
+  var value = entry.theme;
+  return showDialog<String>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      scrollable: true,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [const Text('Edit song theme'), _PlaybackStatus(player)],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(entry.song.title),
+          Text(entry.song.artist, style: const TextStyle(color: muted)),
+          const SizedBox(height: 18),
+          SongThemeField(
+            initial: entry.theme,
+            autofocus: true,
+            onChanged: (v) => value = v,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, value.trim()),
+          child: const Text('Save'),
+        ),
+      ],
+    ),
   );
 }
 
@@ -320,9 +416,12 @@ class _CueEditorState extends State<CueEditor> with WidgetsBindingObserver {
         child: ListView(
           padding: const EdgeInsets.all(18),
           children: [
-            Text(p.entry.song.title, style: heading),
-            if (!p.demo)
-              Text(p.entry.song.artist, style: const TextStyle(color: muted)),
+            Text(p.entry.displayTitle, style: heading),
+            if (!p.demo || p.entry.theme.isNotEmpty)
+              Text(
+                p.entry.displaySubtitle,
+                style: const TextStyle(color: muted),
+              ),
             const SizedBox(height: 12),
             if (p.demo)
               const Text('Silent rehearsal', style: TextStyle(color: aqua)),

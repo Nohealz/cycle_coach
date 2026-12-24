@@ -47,6 +47,7 @@ Ride sampleRide() {
 
 /// Earlier releases didn't mark samples. Only match the exact original program.
 bool isSampleRide(Ride ride) {
+  if (ride.entries.any((e) => e.theme.isNotEmpty)) return false;
   if (ride.sample) return true;
   if (ride.name != 'Rolling hills' ||
       ride.entries.any((e) => e.song.source != 'demo')) {

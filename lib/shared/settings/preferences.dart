@@ -45,7 +45,7 @@ abstract final class Pref {
     'Portrait',
     'Landscape',
   ]);
-  static const returnDelay = Setting('returnDelay', 30, [0, 15, 30, 60, 120]);
+  static const autoReturn = Setting('autoReturn', true);
 }
 
 class Preferences {
@@ -83,7 +83,12 @@ class PreferenceStore extends StateNotifier<Preferences> {
       final stored = (await SharedPreferences.getInstance()).getString(key);
       if (stored == null) return;
       final map = jsonDecode(stored);
-      if (mounted && map is Map<String, dynamic>) state = Preferences(map);
+      if (mounted && map is Map<String, dynamic>) {
+        // Preserve an explicit opt-out from the retired inactivity timer.
+        final oldDelay = map.remove('returnDelay');
+        map.putIfAbsent(Pref.autoReturn.key, () => oldDelay != 0);
+        state = Preferences(map);
+      }
     } catch (_) {
       // A damaged preference must never prevent library access.
       if (mounted) {

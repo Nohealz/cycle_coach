@@ -16,14 +16,17 @@ The native connection uses the iPhone's authorized Music library. It needs no Mu
 
 Use the track menu to copy once, replace or remove a song. Drag the handle to reorder. Open the cue editor, seek to a position and tap **Mark cue**. Save the class to commit draft changes. Use **OK** beside the title to close the keyboard. Tap the name to edit it again.
 
+Each placement has an optional **Song theme**. Type a coaching goal such as “Standing climb” for the primary player label. The title and artist stay visible beneath it. Clear the field to restore the original display. Themes travel with copies, replacements and backups.
+
 ### Teach a class
 
 - **Play** starts the first nonempty section. By default pre-workout loops until **Start Class**. Workout advances to post-workout automatically. **Start Cooldown** starts it early. Change these defaults independently in **Settings → Playback**.
-- Tap a section, song title or queue to read ahead. **Back to Live** follows the playing song and cue. Browsing times out after 30 seconds by default. **Play this track** asks before changing songs. Use the lock to prevent accidental playback changes.
+- Scroll below **NOW** and **NEXT CUE** to browse upcoming songs. Tap a header to open or collapse it. Tap **Pre**, **Workout** or **Post** to review that entire section, including past songs and cues. **Play this track** asks before changing songs. Use the lock to prevent accidental playback changes.
+- **Back to Live** above the progress bar closes previews and follows the current cue. By default the player returns when the next cue or song end reaches ten seconds remaining. You can turn this off under **Settings → Playback**. Opening an editor protects your work. Saving or cancelling returns you to live playback, even if the song has changed.
 - Use **Mark cue** on the current song, or open another song and tap a cue to edit it. These edits save directly. The workout clock excludes pre-workout, cooldown and paused time. Time left covers the planned tracks and excludes any additional loops or waits.
 - Go back to Home or Classes and tap the mini player to return. Use **End class** to stop and release the session. Use **Classes → Rehearse silently** to practice with an existing music class without connecting.
 - Open the gear on Home to change cue warnings, pulse and motion, text size, section colors, screen wake, and playback behavior. **Disconnect** blocks library access within Cycle Coach until you reconnect. To revoke iOS permission too, use **Open music permissions**.
-- The [studio checklist](docs/studio-0.2.0.md) covers transition support and iPhone checks.
+- The [live timeline checklist](docs/timeline-0.3.0.md) covers instructor controls, transition support and iPhone checks.
 
 ## Local iPhone preview on Windows
 

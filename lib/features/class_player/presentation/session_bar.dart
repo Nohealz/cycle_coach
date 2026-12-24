@@ -49,7 +49,7 @@ class SessionBar extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '$label · ${p.entry.song.title}',
+                                  '$label · ${p.entry.displayTitle}',
                                   style: TextStyle(
                                     color: accent,
                                     fontWeight: FontWeight.bold,

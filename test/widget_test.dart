@@ -1,4 +1,5 @@
-import 'dart:io';
+import 'widget_helpers.dart';
+import 'package:cycle_coach/features/class_player/presentation/cue_display.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSearchTextField;
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
@@ -7,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:cycle_coach/app.dart';
 import 'package:cycle_coach/main_preview.dart';
 import 'package:cycle_coach/preview/preview_library.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
@@ -31,66 +31,8 @@ class FakeDevice implements DeviceLibrary {
   Future<Uint8List?> artwork(String id) async => null;
 }
 
-Future<void> tap(WidgetTester t, String label) async {
-  if (find.text(label).evaluate().isEmpty) {
-    await t.scrollUntilVisible(
-      find.text(label),
-      160,
-      scrollable: find.byType(Scrollable).first,
-      maxScrolls: 8,
-    );
-  }
-  final item = find.text(label).first;
-  if (item.hitTestable().evaluate().isEmpty) {
-    await t.ensureVisible(item);
-    await t.pumpAndSettle();
-  }
-  await t.tap(item);
-  await t.pumpAndSettle();
-}
-
-Future<FakeMusic> launch(
-  WidgetTester t, {
-  Size size = const Size(390, 844),
-  bool empty = false,
-}) async {
-  t.view.devicePixelRatio = 1;
-  t.view.physicalSize = size;
-  addTearDown(t.view.resetPhysicalSize);
-  addTearDown(t.view.resetDevicePixelRatio);
-  SharedPreferences.setMockInitialValues({});
-  final music = FakeMusic();
-  if (!empty) await LocalStorageService().save([ride('1'), ride('2')]);
-  await t.pumpWidget(
-    ProviderScope(
-      overrides: [musicProvider.overrideWithValue(music)],
-      child: const App(),
-    ),
-  );
-  await t.pumpAndSettle();
-  return music;
-}
-
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() async {
-    final root = Platform.environment['FLUTTER_ROOT'];
-    if (root == null) return;
-    for (final font in [
-      'roboto-regular.ttf',
-      'roboto-medium.ttf',
-      'roboto-bold.ttf',
-      'materialicons-regular.otf',
-    ]) {
-      final file = File('$root/bin/cache/artifacts/material_fonts/$font');
-      if (!file.existsSync()) continue;
-      final loader = FontLoader(
-        font.startsWith('roboto') ? 'Roboto' : 'MaterialIcons',
-      );
-      loader.addFont(file.readAsBytes().then((b) => ByteData.view(b.buffer)));
-      await loader.load();
-    }
-  });
+  useTestFonts();
   testWidgets(
     'launch, create sample, check the queue, rehearse without music',
     (t) async {
@@ -429,7 +371,7 @@ void main() {
     },
   );
   testWidgets(
-    'preview cue edits persist, time out to live and leave playback alone',
+    'saving a preview cue returns immediately without changing playback',
     (t) async {
       final music = await launch(t);
       music.seconds = 5;
@@ -443,10 +385,8 @@ void main() {
         (r) => r.id == '1',
       );
       expect(saved.entries.last.cues.single.title, 'Cool down');
-      expect(find.text('Back to Live'), findsOneWidget);
-      await t.pump(const Duration(seconds: 31));
-      await t.pumpAndSettle();
       expect(find.text('Back to Live'), findsNothing);
+      expect(find.text('NOW'), findsOneWidget);
       expect(music.calls, ['load A1', 'play']);
       expect(music.playing, true);
       await tap(t, 'Pause');
@@ -545,7 +485,13 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.pumpAndSettle();
       expect(find.text('NEXT TRACK'), findsOneWidget);
-      expect(find.text('Track B1'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(CueDisplay),
+          matching: find.text('Track B1'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('NEXT CUE'), findsNothing);
       await tap(t, 'Pause');
     },

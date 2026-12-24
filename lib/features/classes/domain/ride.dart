@@ -20,24 +20,35 @@ String newId() => const Uuid().v4();
 
 /// Song.id identifies this occurrence. appleMusicId is the provider's stable identifier.
 class Entry {
-  Entry(this.song, [Iterable<CueCard> cues = const []])
-    : cues = List.unmodifiable(
+  Entry(this.song, [Iterable<CueCard> cues = const [], String theme = ''])
+    : theme = theme.trim(),
+      cues = List.unmodifiable(
         [...cues]..sort((a, b) => a.offset.compareTo(b.offset)),
       );
   final Song song;
   final List<CueCard> cues;
-  Entry withCues(List<CueCard> value) => Entry(song, value);
+
+  // The same song can have a different teaching goal each time it is used.
+  final String theme;
+  String get displayTitle => theme.isEmpty ? song.title : theme;
+  String get displaySubtitle =>
+      theme.isEmpty ? song.artist : '${song.title} · ${song.artist}';
+  Entry withTheme(String value) => Entry(song, cues, value);
+  Entry withCues(List<CueCard> value) => Entry(song, value, theme);
   Entry duplicate() => Entry(
     song.copyWith(id: newId()),
     cues.map((c) => c.copyWith(id: newId())),
+    theme,
   );
   Map<String, dynamic> toJson() => {
     'song': song.toJson(),
+    if (theme.isNotEmpty) 'theme': theme,
     'cues': cues.map((c) => c.toJson()).toList(),
   };
   factory Entry.fromJson(Map<String, dynamic> data) => Entry(
     Song.fromJson(data['song']),
     (data['cues'] as List).map((c) => CueCard.fromJson(c)),
+    data['theme'] as String? ?? '',
   );
 }
 

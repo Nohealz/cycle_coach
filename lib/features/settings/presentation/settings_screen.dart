@@ -384,10 +384,11 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                       'Replaces the Music app queue from the next streamed or protected track. Turn off repeat in Music before class.',
                 ),
               toggle(Pref.confirmEnd, 'Confirm before ending a class'),
-              options(
-                Pref.returnDelay,
-                'Return to live after inactivity',
-                seconds,
+              toggle(
+                Pref.autoReturn,
+                'Return to live automatically',
+                help:
+                    'Return 10 seconds before the next cue or the end of a song. Editors stay open.',
               ),
             ]),
             group('Coaching cues', Icons.timer_outlined, [
@@ -470,7 +471,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
             ]),
             group('About Cycle Coach', Icons.info_outline, [
               const ListTile(
-                title: Text('Version 0.2.0 (5)'),
+                title: Text('Version 0.3.0 (6)'),
                 subtitle: Text(
                   'Plan and teach cycling classes with timed cues. Your classes are stored on this device.',
                 ),

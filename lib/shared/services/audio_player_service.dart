@@ -156,9 +156,9 @@ class RidePlayer extends ChangeNotifier {
   void updateEntry(Entry changed) {
     final i = queue.indexWhere((q) => q.entry.song.id == changed.song.id);
     if (i < 0) return;
-    // Only cue edits may change a live queue.
+    // Editing metadata must never replace the active source or duration.
     queue[i] = (
-      entry: queue[i].entry.withCues(changed.cues),
+      entry: Entry(queue[i].entry.song, changed.cues, changed.theme),
       kind: queue[i].kind,
     );
     _notify();

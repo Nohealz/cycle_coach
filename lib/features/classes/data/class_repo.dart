@@ -43,7 +43,7 @@ class ClassRepo extends StateNotifier<AsyncValue<List<Ride>>> {
 
   Future<void> deleteMany(Set<String> ids) =>
       _write((old) => old.where((r) => !ids.contains(r.id)).toList());
-  Future<void> saveCues(String id, Entry changed) => _write((old) {
+  Future<void> saveLiveEntry(String id, Entry changed) => _write((old) {
     final current = old.firstWhere((r) => r.id == id);
     final target = current.entries.firstWhere(
       (e) => e.song.id == changed.song.id,

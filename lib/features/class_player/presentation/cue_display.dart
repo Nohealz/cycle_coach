@@ -57,7 +57,7 @@ class CueDisplay extends StatelessWidget {
             ? 'End of class'
             : !showDetails
             ? following.kind.title
-            : following.entry.song.title);
+            : following.entry.displayTitle);
     final sub = next != null
         ? (countUp ? 'Elapsed' : null)
         : following == null
@@ -65,7 +65,7 @@ class CueDisplay extends StatelessWidget {
         : [
             if (nextSection) following.kind.title,
             if (p.boundary == Boundary.hold) 'Wait for start',
-            if (showDetails) following.entry.song.artist,
+            if (showDetails) following.entry.displaySubtitle,
           ].join(' · ');
     final nextAccent = following == null
         ? aqua
@@ -295,7 +295,7 @@ class _CuePanelState extends State<_CuePanel>
     with SingleTickerProviderStateMixin {
   late final AnimationController pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1050),
+    duration: const Duration(milliseconds: 900),
   );
   @override
   void initState() {
@@ -328,12 +328,20 @@ class _CuePanelState extends State<_CuePanel>
       animation: pulse,
       child: widget.child,
       builder: (_, child) {
-        final fill = Color.lerp(
-          accent,
-          Color.alphaBlend(ink.withValues(alpha: 0.30), accent),
-          Curves.easeInOut.transform(pulse.value),
-        )!;
+        final intensity = widget.pulse
+            ? Curves.easeInOut.transform(pulse.value)
+            : 0.0;
+        // Keep dark text readable on the dimmest part of the pulse. The
+        // luminous edge stays in the same bounds to prevent layout jitter.
+        final fill = widget.pulse
+            ? Color.lerp(
+                Color.lerp(accent, Colors.white, .24),
+                Color.lerp(accent, ink, .36),
+                intensity,
+              )!
+            : accent;
         return AnimatedContainer(
+          padding: EdgeInsets.all(widget.pulse ? 0 : 2),
           duration: widget.motion && !widget.pulse
               ? const Duration(milliseconds: 200)
               : Duration.zero,
@@ -345,8 +353,20 @@ class _CuePanelState extends State<_CuePanel>
                 : widget.track
                 ? ink
                 : panel,
+            boxShadow: widget.pulse
+                ? [
+                    BoxShadow(
+                      color: accent.withValues(alpha: .14 + .45 * intensity),
+                      blurRadius: 4 + 8 * intensity,
+                    ),
+                  ]
+                : null,
             border: Border.all(
-              color: widget.track
+              strokeAlign: BorderSide.strokeAlignInside,
+              width: widget.pulse ? 3 : 1,
+              color: widget.pulse
+                  ? Color.lerp(accent, Colors.white, intensity)!
+                  : widget.track
                   ? accent.withValues(alpha: 0.65)
                   : Colors.transparent,
             ),
