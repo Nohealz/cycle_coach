@@ -4,50 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/features/classes/data/class_repo.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
-import 'package:cycle_coach/shared/music/connectors/web_upload_connector.dart';
-import 'package:cycle_coach/shared/models/cue_card.dart';
-
-Ride sampleRide() {
-  final demo = demoTracks();
-  Entry withCues(int i, List<(int, String)> cues) => demo[i].withCues([
-    for (final (seconds, label) in cues)
-      CueCard(
-        id: newId(),
-        title: label,
-        offset: Duration(seconds: seconds),
-      ),
-  ]);
-  return Ride(
-    id: newId(),
-    name: 'Rolling hills',
-    createdAt: DateTime.now(),
-    updatedAt: DateTime.now(),
-    sections: {
-      PlaylistKind.pre: [
-        withCues(0, [
-          (0, 'Find your rhythm'),
-          (20, 'Relax your shoulders'),
-          (75, 'Add a little resistance'),
-        ]),
-      ],
-      PlaylistKind.workout: [
-        withCues(1, [
-          (0, 'Seated push'),
-          (45, 'Lift the pace'),
-          (105, 'Recover'),
-        ]),
-        withCues(2, [
-          (0, 'Start the climb'),
-          (60, 'Add resistance'),
-          (150, 'Back to flat'),
-        ]),
-      ],
-      PlaylistKind.post: [
-        withCues(4, [(0, 'Easy spin'), (90, 'Slow the pedals')]),
-      ],
-    },
-  );
-}
+import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
+import 'package:cycle_coach/features/classes/domain/sample_ride.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -55,6 +13,7 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(classesProvider);
     return Scaffold(
+      bottomNavigationBar: const SessionBar(),
       body: PageBody(
         width: 680,
         child: library.when(
@@ -66,11 +25,20 @@ class HomeScreen extends ConsumerWidget {
             return ListView(
               padding: const EdgeInsets.fromLTRB(22, 30, 22, 28),
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.directions_bike_rounded, color: lime, size: 30),
-                    SizedBox(width: 10),
-                    Text('Cycle Coach', style: heading),
+                    const Icon(
+                      Icons.directions_bike_rounded,
+                      color: lime,
+                      size: 30,
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(child: Text('Cycle Coach', style: heading)),
+                    IconButton(
+                      tooltip: 'Settings',
+                      icon: const Icon(Icons.settings_outlined),
+                      onPressed: () => context.push('/settings'),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 40),

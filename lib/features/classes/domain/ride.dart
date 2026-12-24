@@ -48,6 +48,7 @@ class Ride {
     required this.updatedAt,
     required this.createdAt,
     required Map<PlaylistKind, List<Entry>> sections,
+    this.sample = false,
     this.shufflePre = false,
     this.shufflePost = false,
   }) : sections = Map.unmodifiable({
@@ -57,7 +58,7 @@ class Ride {
   final String id, name;
   final DateTime updatedAt, createdAt;
   final Map<PlaylistKind, List<Entry>> sections;
-  final bool shufflePre, shufflePost;
+  final bool shufflePre, shufflePost, sample;
   Iterable<Entry> get entries => sections.values.expand((list) => list);
   bool shuffled(PlaylistKind kind) => kind == PlaylistKind.pre
       ? shufflePre
@@ -95,6 +96,7 @@ class Ride {
     'name': name,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
+    if (sample) 'sample': true,
     'shufflePre': shufflePre,
     'shufflePost': shufflePost,
     for (final kind in PlaylistKind.values)
@@ -105,6 +107,7 @@ class Ride {
     name: m['name'],
     createdAt: DateTime.parse(m['createdAt']),
     updatedAt: DateTime.parse(m['updatedAt']),
+    sample: m['sample'] == true,
     shufflePre: m['shufflePre'],
     shufflePost: m['shufflePost'],
     sections: {

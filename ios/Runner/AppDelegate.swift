@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import MediaPlayer
 import UIKit
@@ -63,9 +64,117 @@ private enum LibraryQuery {
   }
 }
 
+// AVPlayer's own gain is independent of the phone and studio speaker volume.
+// Only use it with unprotected assets exposed by the authorized music library.
+private final class LocalTrack {
+  private let audio: AVPlayer
+  private var observation: NSKeyValueObservation?
+  private var prepared: ((Bool) -> Void)?
+  private var active = false
+  private var seekTarget: TimeInterval?
+  private var fadeTimer: Timer?
+  private var fadeReply: FlutterResult?
+
+  init(url: URL) {
+    audio = AVPlayer(url: url)
+    audio.actionAtItemEnd = .pause
+  }
+
+  func prepare(_ completion: @escaping (Bool) -> Void) {
+    guard let item = audio.currentItem else { completion(false); return }
+    prepared = completion
+    observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+      let status = item.status
+      if status == .unknown { return }
+      DispatchQueue.main.async { self?.finishPrepare(status == .readyToPlay) }
+    }
+    // Let MediaPlayer handle assets which cannot be opened locally.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      self?.finishPrepare(false)
+    }
+  }
+
+  private func finishPrepare(_ ready: Bool) {
+    let completion = prepared
+    prepared = nil
+    observation = nil
+    completion?(ready)
+  }
+
+  func play() throws {
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playback)
+    try session.setActive(true)
+    active = true
+    audio.volume = 1
+    audio.play()
+  }
+
+  func pause() {
+    audio.pause()
+    finishFade()
+  }
+
+  func stop() {
+    pause()
+    finishPrepare(false)
+    audio.replaceCurrentItem(with: nil)
+    if active {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      active = false
+    }
+  }
+
+  func seek(_ seconds: TimeInterval) {
+    seekTarget = seconds
+    audio.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000),
+               toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+      DispatchQueue.main.async {
+        if finished && self?.seekTarget == seconds { self?.seekTarget = nil }
+      }
+    }
+  }
+
+  func position(reply: FlutterResult) {
+    guard let item = audio.currentItem, item.status != .failed else {
+      reply(FlutterError(code: "prepare_failed", message: nil, details: nil))
+      return
+    }
+    let seconds = seekTarget ?? audio.currentTime().seconds
+    let length = item.duration.seconds
+    let playing = audio.timeControlStatus != .paused
+    let ended = !playing && seekTarget == nil && length.isFinite && length > 0 && seconds >= length - 0.05
+    reply(["seconds": seconds.isFinite ? seconds : 0, "playing": playing, "ended": ended])
+  }
+
+  func fade(seconds: TimeInterval, reply: @escaping FlutterResult) {
+    guard seconds > 0, fadeTimer == nil else { reply(nil); return }
+    let start = ProcessInfo.processInfo.systemUptime
+    fadeReply = reply
+    let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+      guard let track = self else { timer.invalidate(); return }
+      let elapsed = ProcessInfo.processInfo.systemUptime - start
+      track.audio.volume = Float(max(0, 1 - elapsed / seconds))
+      if elapsed >= seconds { track.finishFade() }
+    }
+    fadeTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func finishFade() {
+    fadeTimer?.invalidate()
+    fadeTimer = nil
+    let completion = fadeReply
+    fadeReply = nil
+    completion?(nil)
+  }
+}
+
 private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
                                        UIAdaptivePresentationControllerDelegate {
-  private lazy var player = MPMusicPlayerController.applicationQueuePlayer
+  private lazy var player: MPMusicPlayerController = .applicationQueuePlayer
+  private var local: LocalTrack?
+  private var systemQueue = false
   private var duration: TimeInterval = 0
   private var lastPosition: TimeInterval = 0
   private var started: TimeInterval?
@@ -136,9 +245,44 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
     }
   }
 
+  private var ownsTrack: Bool {
+    guard let expected = expectedID else { return false }
+    guard let actual = player.nowPlayingItem?.persistentID, actual != 0 else { return !systemQueue }
+    return expected == actual
+  }
+
+  private func prepareQueue(_ song: MPMediaItem, system: Bool, reply: @escaping FlutterResult) {
+    let request = generation
+    systemQueue = system
+    if system {
+      player = MPMusicPlayerController.systemMusicPlayer
+    } else {
+      player = MPMusicPlayerController.applicationQueuePlayer
+    }
+    expectedID = song.persistentID
+    player.setQueue(with: MPMediaItemCollection(items: [song]))
+    // Never change Music's system-wide repeat and shuffle preferences.
+    if !system {
+      player.repeatMode = .none
+      player.shuffleMode = .off
+    }
+    player.prepareToPlay { error in
+      DispatchQueue.main.async {
+        guard request == self.generation, error == nil, self.ownsTrack else {
+          reply(FlutterError(code: "prepare_failed", message: nil, details: nil))
+          return
+        }
+        self.player.currentPlaybackTime = 0
+        reply(nil)
+      }
+    }
+  }
+
   private func stop() {
     generation += 1
-    player.stop()
+    local?.stop()
+    local = nil
+    if ownsTrack { player.stop() }
     expectedID = nil
     started = nil
     didPlay = false
@@ -216,35 +360,63 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
         DispatchQueue.main.async {
           guard request == self.generation else { fail("cancelled"); return }
           guard let song = song, song.playbackDuration > 0 else { fail("missing"); return }
-          self.expectedID = song.persistentID
           self.duration = song.playbackDuration
-          self.player.setQueue(with: MPMediaItemCollection(items: [song]))
-          self.player.repeatMode = .none
-          self.player.shuffleMode = .off
-          self.player.prepareToPlay { error in
-            DispatchQueue.main.async {
-              guard request == self.generation else { fail("cancelled"); return }
-              guard error == nil else { fail("prepare_failed"); return }
-              self.player.currentPlaybackTime = 0
-              reply(nil)
+          let system = args["background"] as? Bool == true
+          guard !song.hasProtectedAsset, !song.isCloudItem, let url = song.assetURL else {
+            self.prepareQueue(song, system: system, reply: reply)
+            return
+          }
+          let track = LocalTrack(url: url)
+          self.local = track
+          track.prepare { ready in
+            guard request == self.generation else { fail("cancelled"); return }
+            if ready {
+              reply("local")
+            } else {
+              self.local?.stop()
+              self.local = nil
+              self.prepareQueue(song, system: system, reply: reply)
             }
           }
         }
       }
+    case "fade":
+      guard let track = local else { reply(nil); return }
+      let ms = (args["milliseconds"] as? NSNumber)?.doubleValue ?? 0
+      track.fade(seconds: min(ms / 1000, 8), reply: reply)
     case "play":
-      guard expectedID != nil else { fail("missing"); return }
+      if let track = local {
+        do { try track.play(); reply(nil) } catch { fail("prepare_failed") }
+        return
+      }
+      guard ownsTrack else { fail("changed"); return }
       started = ProcessInfo.processInfo.systemUptime
       player.play()
       reply(nil)
     case "pause":
       started = nil
-      player.pause()
+      if let track = local {
+        track.pause()
+      } else if ownsTrack {
+        player.pause()
+      } else {
+        fail("changed")
+        return
+      }
       reply(nil)
     case "seek":
       lastPosition = min(duration, max(0, (args["seconds"] as? NSNumber)?.doubleValue ?? 0))
-      player.currentPlaybackTime = lastPosition
+      if let track = local {
+        track.seek(lastPosition)
+      } else if ownsTrack {
+        player.currentPlaybackTime = lastPosition
+      } else {
+        fail("changed")
+        return
+      }
       reply(nil)
     case "position":
+      if let track = local { track.position(reply: reply); return }
       if let actual = player.nowPlayingItem?.persistentID, let expected = expectedID,
          actual != 0, actual != expected {
         stop()

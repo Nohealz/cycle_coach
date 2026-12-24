@@ -8,7 +8,8 @@ import 'apple_music_native_adapter.dart'
     if (dart.library.js_interop) 'apple_music_web_adapter.dart';
 import 'music_connector.dart';
 
-class AppleMusicConnector implements MusicConnector, DeviceLibrary {
+class AppleMusicConnector
+    implements MusicConnector, DeviceLibrary, SectionAudio {
   AppleMusicConnector(this.auth, {this.invoke = invokeMusic});
   final AppleMusicAuthService auth;
   final Future<dynamic> Function(String, Map<String, dynamic>) invoke;
@@ -149,11 +150,30 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary {
       e.song.appleMusicId != null &&
       await _call('available', {'id': e.song.appleMusicId}) == true;
   @override
+  bool get canFade => _canFade;
+  bool _canFade = false, _background = false;
+  @override
+  void useBackgroundPlayback(bool enabled) {
+    _background = enabled;
+  }
+
+  @override
+  Future<void> fadeOut(Duration duration) async {
+    if (!_canFade) return;
+    await _call('fade', {'milliseconds': duration.inMilliseconds});
+  }
+
+  @override
   Future<void> load(Entry e) async {
     if (e.song.source != source || e.song.appleMusicId == null) {
       throw const LibraryIssue('missing');
     }
-    await _call('load', {'id': e.song.appleMusicId}, seconds: 30);
+    _canFade = false;
+    final result = await _call('load', {
+      'id': e.song.appleMusicId,
+      'background': _background,
+    }, seconds: 30);
+    _canFade = result == 'local';
   }
 
   @override
@@ -169,6 +189,7 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary {
   @override
   Future<void> stop() async {
     await _call('stop', {});
+    _canFade = false;
   }
 
   @override

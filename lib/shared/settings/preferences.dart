@@ -1,0 +1,118 @@
+import 'dart:convert';
+import 'package:flutter_riverpod/legacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Typed, bounded values. Unknown settings from newer versions are ignored.
+class Setting<T extends Object> {
+  const Setting(this.key, this.initial, [this.choices]);
+  final String key;
+  final T initial;
+  final List<T>? choices;
+  bool accepts(Object? raw) =>
+      raw is T && (choices == null || choices!.contains(raw));
+}
+
+abstract final class Pref {
+  static const disconnected = Setting('disconnected', false);
+  static const demo = Setting('demo', false);
+  static const artwork = Setting('artwork', true);
+  static const preflight = Setting('preflight', true);
+  static const advance = Setting('advance', true);
+  static const startWorkout = Setting('startWorkout', false);
+  static const startPost = Setting('startPost', true);
+  static const loopPre = Setting('loopPre', true);
+  static const fade = Setting('fade', 3, [0, 1, 2, 3, 5, 8]);
+  static const shufflePre = Setting('shufflePre', false);
+  static const shufflePost = Setting('shufflePost', false);
+  static const confirmEnd = Setting('confirmEnd', true);
+  static const background = Setting('background', true);
+  static const systemQueue = Setting('systemQueue', false);
+  static const warning = Setting('warning', 10, [5, 10, 15, 20, 30]);
+  static const pulseAt = Setting('pulseAt', 5, [2, 3, 5, 8, 10]);
+  static const pulse = Setting('pulse', true);
+  static const animate = Setting('animate', true);
+  static const nextTrack = Setting('nextTrack', true);
+  static const cueSize = Setting('cueSize', 1.0, [0.85, 1.0, 1.2, 1.4]);
+  static const countUp = Setting('countUp', false);
+  static const awake = Setting('awake', true);
+  static const dim = Setting('dim', false);
+  static const colors = Setting('colors', true);
+  static const playerSize = Setting('playerSize', 1.0, [0.9, 1.0, 1.12, 1.25]);
+  static const contrast = Setting('contrast', false);
+  static const reduce = Setting('reduce', false);
+  static const orientation = Setting('orientation', 'Automatic', [
+    'Automatic',
+    'Portrait',
+    'Landscape',
+  ]);
+  static const returnDelay = Setting('returnDelay', 30, [0, 15, 30, 60, 120]);
+}
+
+class Preferences {
+  const Preferences([this._data = const {}]);
+  final Map<String, Object?> _data;
+  T get<T extends Object>(Setting<T> setting) {
+    final raw = _data[setting.key];
+    return setting.accepts(raw) ? raw as T : setting.initial;
+  }
+
+  Preferences withValue<T extends Object>(Setting<T> setting, T value) {
+    if (!setting.accepts(value)) throw ArgumentError.value(value);
+    return Preferences({..._data, setting.key: value});
+  }
+
+  // An app-level disconnect is independent of display and teaching preferences.
+  Preferences defaults() =>
+      const Preferences().withValue(Pref.disconnected, get(Pref.disconnected));
+}
+
+final preferencesProvider = StateNotifierProvider<PreferenceStore, Preferences>(
+  (ref) => PreferenceStore(),
+);
+
+class PreferenceStore extends StateNotifier<Preferences> {
+  PreferenceStore() : super(const Preferences()) {
+    ready = _load();
+  }
+  static const key = 'cycle_coach_settings_v1';
+  Preferences get current => state;
+  late final Future<void> ready;
+  Future<void> _pending = Future.value();
+  Future<void> _load() async {
+    try {
+      final stored = (await SharedPreferences.getInstance()).getString(key);
+      if (stored == null) return;
+      final map = jsonDecode(stored);
+      if (mounted && map is Map<String, dynamic>) state = Preferences(map);
+    } catch (_) {
+      // A damaged preference must never prevent library access.
+      if (mounted) {
+        state = const Preferences().withValue(Pref.disconnected, true);
+      }
+    }
+  }
+
+  Future<void> _write(Preferences Function(Preferences) change) {
+    final task = _pending.then((_) async {
+      await ready;
+      if (!mounted) return;
+      final next = change(state);
+      final storage = await SharedPreferences.getInstance();
+      try {
+        if (!await storage.setString(key, jsonEncode(next._data))) {
+          throw StateError('Could not save settings');
+        }
+      } catch (_) {
+        await storage.reload();
+        rethrow;
+      }
+      if (mounted) state = next;
+    });
+    _pending = task.catchError((Object _) {});
+    return task;
+  }
+
+  Future<void> set<T extends Object>(Setting<T> key, T value) =>
+      _write((s) => s.withValue(key, value));
+  Future<void> reset() => _write((s) => s.defaults());
+}

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'package:cycle_coach/features/classes/data/class_repo.dart';
@@ -44,7 +45,11 @@ void main() {
           PlaylistKind.pre: [track('intro')],
         },
       );
-      final rehearsal = RidePlayer(music, buildQueue(all));
+      final rehearsal = RidePlayer(
+        music,
+        buildQueue(all),
+        preferences: const Preferences().withValue(Pref.startWorkout, true),
+      );
       addTearDown(rehearsal.dispose);
       await rehearsal.toggle();
       for (final entry in all.entries) {

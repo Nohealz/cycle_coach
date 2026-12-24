@@ -8,6 +8,9 @@ import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/data/song_repository.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
+import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
+import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import 'song_picker.dart';
 
 class CreateClassScreen extends ConsumerWidget {
@@ -43,6 +46,8 @@ class _Draft extends ConsumerStatefulWidget {
 }
 
 class _DraftState extends ConsumerState<_Draft> {
+  final nameFocus = FocusNode();
+  void finishName() => nameFocus.unfocus(disposition: UnfocusDisposition.scope);
   late final name = TextEditingController(text: widget.original?.name);
   late final sections = {
     for (final kind in PlaylistKind.values)
@@ -50,12 +55,21 @@ class _DraftState extends ConsumerState<_Draft> {
   };
   late final shuffle = {
     for (final kind in PlaylistKind.values)
-      kind: widget.original?.shuffled(kind) ?? false,
+      kind:
+          widget.original?.shuffled(kind) ??
+          switch (kind) {
+            PlaylistKind.pre =>
+              ref.read(preferencesProvider).get(Pref.shufflePre),
+            PlaylistKind.post =>
+              ref.read(preferencesProvider).get(Pref.shufflePost),
+            PlaylistKind.workout => false,
+          },
   };
   bool dirty = false, saving = false;
   Entry? clipboard;
   @override
   void dispose() {
+    nameFocus.dispose();
     name.dispose();
     super.dispose();
   }
@@ -163,6 +177,7 @@ class _DraftState extends ConsumerState<_Draft> {
   }
 
   Future<void> add(PlaylistKind kind, {int? replace}) async {
+    finishName();
     final selected = await Navigator.push<List<Entry>>(
       context,
       MaterialPageRoute(builder: (_) => SongPicker(single: replace != null)),
@@ -188,11 +203,16 @@ class _DraftState extends ConsumerState<_Draft> {
   }
 
   Future<void> cues(PlaylistKind kind, int index) async {
+    finishName();
     final tracks = sections[kind]!;
+    final prefs = ref.read(preferencesProvider);
     final engine = RidePlayer(
       ref.read(musicProvider),
       [(kind: kind, entry: tracks[index])],
       keepScreenOn: false,
+      // A single-track editor always stops at the end of its preview.
+      preferences: prefs.withValue(Pref.loopPre, false),
+      silent: ref.read(sessionProvider) != null || prefs.get(Pref.disconnected),
       elapsed: ref.read(rehearsalTimeProvider),
     );
     final edited = await Navigator.push<Entry>(
@@ -257,12 +277,14 @@ class _DraftState extends ConsumerState<_Draft> {
   @override
   Widget build(BuildContext context) {
     final music = ref.watch(musicProvider);
+    final prefs = ref.watch(preferencesProvider);
     return PopScope(
       canPop: !dirty && !saving,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) back();
       },
       child: Scaffold(
+        bottomNavigationBar: const SessionBar(),
         appBar: AppBar(
           leading: BackButton(onPressed: back),
           title: Text(widget.original == null ? 'Create Class' : 'Edit Class'),
@@ -281,9 +303,22 @@ class _DraftState extends ConsumerState<_Draft> {
               children: [
                 TextField(
                   controller: name,
+                  focusNode: nameFocus,
+                  onTapOutside: (_) => finishName(),
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => finishName(),
                   onChanged: (_) => edit(() {}),
                   textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
+                    suffixIcon: ListenableBuilder(
+                      listenable: nameFocus,
+                      builder: (_, _) => nameFocus.hasFocus
+                          ? TextButton(
+                              onPressed: finishName,
+                              child: const Text('OK'),
+                            )
+                          : const Icon(Icons.edit_outlined, size: 18),
+                    ),
                     labelText: 'Class name',
                     hintText: 'Saturday intervals',
                   ),
@@ -308,7 +343,12 @@ class _DraftState extends ConsumerState<_Draft> {
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Text(kind.title, style: heading),
+                                Text(
+                                  kind.title,
+                                  style: heading.copyWith(
+                                    color: sectionColor(kind, prefs),
+                                  ),
+                                ),
                                 Text(
                                   durationToMMSS(Ride.totalTime(items)),
                                   style: digits.copyWith(color: aqua),

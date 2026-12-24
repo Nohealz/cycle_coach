@@ -16,12 +16,17 @@ class Transport extends StatefulWidget {
 
 class _TransportState extends State<Transport> {
   double? dragging;
+  int? initialMillis;
   @override
   Widget build(BuildContext context) {
     final p = widget.player;
     final max = p.length.inMilliseconds.toDouble();
-    final disabled = p.busy || max <= 0;
-    final narrow = MediaQuery.sizeOf(context).width < 355 && p.queue.length > 1;
+    final disabled = p.busy || p.locked || max <= 0;
+    final narrow =
+        (MediaQuery.sizeOf(context).width < 355 ||
+            p.waiting ||
+            MediaQuery.textScalerOf(context).scale(16) > 17) &&
+        p.queue.length > 1;
     final ms = (dragging ?? p.position.inMilliseconds.toDouble()).clamp(
       0.0,
       max > 0 ? max : 1.0,
@@ -46,13 +51,22 @@ class _TransportState extends State<Transport> {
             Expanded(
               child: Slider(
                 value: ms,
+                allowedInteraction: p.isSession && p.playing
+                    ? SliderInteraction.slideOnly
+                    : SliderInteraction.tapAndSlide,
                 max: max > 0 ? max : 1.0,
+                onChangeStart: (v) => initialMillis = v.round(),
                 onChanged: disabled
                     ? null
                     : (v) => setState(() => dragging = v),
                 onChangeEnd: (v) {
-                  setState(() => dragging = null);
-                  p.seek(Duration(milliseconds: v.round()));
+                  // Flutter also ends a slide-only gesture on a stationary tap.
+                  final moved = initialMillis != v.round();
+                  initialMillis = null;
+                  if (dragging != null) setState(() => dragging = null);
+                  if (!disabled && moved) {
+                    p.seek(Duration(milliseconds: v.round()));
+                  }
                 },
               ),
             ),
@@ -71,7 +85,7 @@ class _TransportState extends State<Transport> {
             if (p.queue.length > 1)
               IconButton(
                 tooltip: 'Previous track',
-                onPressed: p.busy || p.index == 0
+                onPressed: disabled || p.index == 0
                     ? null
                     : () => p.select(p.index - 1, continuePlaying: p.playing),
                 icon: const Icon(Icons.skip_previous_rounded),
@@ -97,8 +111,12 @@ class _TransportState extends State<Transport> {
                     )
                   : Icon(p.playing ? Icons.pause : Icons.play_arrow),
               label: Text(
-                p.playing
+                p.locked
+                    ? 'Locked'
+                    : p.playing
                     ? 'Pause'
+                    : p.waiting
+                    ? 'Continue'
                     : p.finished
                     ? 'Replay'
                     : 'Play',
@@ -114,7 +132,7 @@ class _TransportState extends State<Transport> {
             if (p.queue.length > 1)
               IconButton(
                 tooltip: 'Next track',
-                onPressed: p.busy || p.index + 1 >= p.queue.length
+                onPressed: disabled || p.index + 1 >= p.queue.length
                     ? null
                     : () => p.select(p.index + 1, continuePlaying: p.playing),
                 icon: const Icon(Icons.skip_next_rounded),

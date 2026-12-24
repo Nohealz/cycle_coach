@@ -2,6 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../settings/preferences.dart';
+import '../../features/classes/domain/ride.dart';
+
+Color sectionColor(PlaylistKind kind, Preferences prefs) {
+  if (!prefs.get(Pref.colors)) return lime;
+  return switch (kind) {
+    PlaylistKind.pre => const Color(0xff87caff),
+    PlaylistKind.workout => lime,
+    PlaylistKind.post => const Color(0xffcbb1ff),
+  };
+}
+
 const lime = Color(0xffd6fc78);
 const aqua = Color(0xff88e8d6);
 const ink = Color(0xff101415);

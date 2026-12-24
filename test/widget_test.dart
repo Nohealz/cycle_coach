@@ -152,16 +152,23 @@ void main() {
     },
   );
 
-  testWidgets('changing section while playing stops the old song', (t) async {
+  testWidgets('browsing other sections and returning keeps live audio', (
+    t,
+  ) async {
     final music = await launch(t);
+    music.seconds = 12;
     await tap(t, 'Open player');
     await tap(t, 'Play');
     expect(music.current, 'A1');
     expect(music.playing, true);
     await tap(t, 'Post');
     expect(find.text('Track C1'), findsOneWidget);
-    expect(music.playing, false);
-    expect(music.current, isNull);
+    expect(music.playing, true);
+    expect(music.current, 'A1');
+    await tap(t, 'Back to Live');
+    expect(find.text('Track A1'), findsOneWidget);
+    expect(music.calls, ['load A1', 'play']);
+    await tap(t, 'Pause');
   });
   testWidgets('reset and discard preserve saved records', (t) async {
     await launch(t);
@@ -395,4 +402,276 @@ void main() {
     expect(saved.length, 4);
     expect(saved.first.cues.single.id, isNot(saved[1].cues.single.id));
   });
+  testWidgets(
+    'confirming the class name keeps the keyboard away after a picker',
+    (t) async {
+      await launch(t, empty: true);
+      await tap(t, 'Create Class');
+      final field = find.byType(TextField).first;
+      await t.enterText(field, 'Wednesday');
+      await t.pumpAndSettle();
+      await tap(t, 'OK');
+      expect(t.testTextInput.isVisible, isFalse);
+      await tap(t, 'Add Song');
+      await tap(t, 'Connect');
+      await tap(t, 'Track A');
+      await tap(t, 'Add (1)');
+      expect(t.testTextInput.isVisible, isFalse);
+      expect(find.text('OK'), findsNothing);
+      await t.tap(field);
+      await t.pumpAndSettle();
+      expect(t.testTextInput.isVisible, isTrue);
+      await t.enterText(field, 'Thursday');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+      expect(t.testTextInput.isVisible, isFalse);
+      expect(find.text('Thursday'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'preview cue edits persist, time out to live and leave playback alone',
+    (t) async {
+      final music = await launch(t);
+      music.seconds = 5;
+      await tap(t, 'Open player');
+      await tap(t, 'Play');
+      await tap(t, 'Post');
+      await tap(t, 'Climb');
+      await t.enterText(find.byType(TextField).first, 'Cool down');
+      await tap(t, 'Save');
+      final saved = (await LocalStorageService().load()).firstWhere(
+        (r) => r.id == '1',
+      );
+      expect(saved.entries.last.cues.single.title, 'Cool down');
+      expect(find.text('Back to Live'), findsOneWidget);
+      await t.pump(const Duration(seconds: 31));
+      await t.pumpAndSettle();
+      expect(find.text('Back to Live'), findsNothing);
+      expect(music.calls, ['load A1', 'play']);
+      expect(music.playing, true);
+      await tap(t, 'Pause');
+    },
+  );
+  testWidgets(
+    'locked transport, mini player, rejoin and confirmed end share one session',
+    (t) async {
+      final music = await launch(t);
+      music.seconds = 8;
+      await tap(t, 'Open player');
+      await tap(t, 'Play');
+      await t.tap(find.byTooltip('Lock controls'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('End class'));
+      await t.pumpAndSettle();
+      expect(find.text('End class?'), findsNothing);
+      await t.tap(find.byType(BackButton).first);
+      await t.pumpAndSettle();
+      expect(find.byTooltip('Return to unlock'), findsOneWidget);
+      expect(music.playing, true);
+      await tap(t, 'Live · Track A1');
+      await t.tap(find.byTooltip('Unlock controls'));
+      await t.pumpAndSettle();
+      expect(music.calls, ['load A1', 'play']);
+      await t.tap(find.byTooltip('End class'));
+      await t.pumpAndSettle();
+      await tap(t, 'End class');
+      expect(find.text('Open player'), findsOneWidget);
+      expect(find.byTooltip('Resume live class'), findsNothing);
+      expect(music.playing, false);
+      expect(music.awake, false);
+      expect(music.calls, ['load A1', 'play', 'stop']);
+    },
+  );
+  testWidgets(
+    'settings disconnect is local and reconnect preserves the class list',
+    (t) async {
+      final music = await launch(t, size: const Size(320, 568));
+      music.granted = true;
+      await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      await tap(t, 'Disconnect');
+      await t.tap(find.text('Disconnect').last);
+      await t.pumpAndSettle();
+      expect(find.text('Disconnected'), findsOneWidget);
+      await tap(t, 'Reconnect');
+      expect(find.text('Connected'), findsOneWidget);
+      expect((await LocalStorageService().load()).length, 2);
+      expect(music.calls, isEmpty);
+    },
+  );
+  testWidgets('silent rehearsal of an Apple library class uses no audio', (
+    t,
+  ) async {
+    final music = await launch(t);
+    await tap(t, 'Classes');
+    await tap(t, 'Rehearse silently');
+    await tap(t, 'Play');
+    expect(find.text('SILENT REHEARSAL'), findsOneWidget);
+    await tap(t, 'Pause');
+    expect(music.calls, isEmpty);
+  });
+  testWidgets(
+    'cue emphasis begins at ten, pulses at five and yields to track details',
+    (t) async {
+      final music = await launch(t);
+      music.seconds = 31;
+      await tap(t, 'Open player');
+      await tap(t, 'Play');
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pumpAndSettle();
+      expect(find.text('Follow the track'), findsNothing);
+      Color? color() {
+        final card = find
+            .ancestor(
+              of: find.text('NEXT CUE'),
+              matching: find.byType(AnimatedContainer),
+            )
+            .first;
+        return (t.widget<AnimatedContainer>(card).decoration! as BoxDecoration)
+            .color;
+      }
+
+      final normal = color();
+      music.seconds = 35;
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pumpAndSettle();
+      final warning = color();
+      expect(warning, isNot(normal));
+      music.seconds = 40;
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pump(const Duration(milliseconds: 800));
+      expect(color(), isNot(warning));
+      music.seconds = 45;
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pumpAndSettle();
+      expect(find.text('NEXT TRACK'), findsOneWidget);
+      expect(find.text('Track B1'), findsOneWidget);
+      expect(find.text('NEXT CUE'), findsNothing);
+      await tap(t, 'Pause');
+    },
+  );
+  testWidgets(
+    'player and queue survive all phone sizes, cutouts and rotation',
+    (t) async {
+      await launch(t, empty: true);
+      await tap(t, 'Try sample class');
+      addTearDown(t.view.resetPadding);
+      addTearDown(t.view.resetViewPadding);
+      for (final size in [
+        const Size(320, 568),
+        const Size(375, 667),
+        const Size(390, 844),
+        const Size(393, 852),
+        const Size(430, 932),
+        const Size(402, 874),
+        const Size(420, 912),
+        const Size(440, 956),
+        const Size(466, 678),
+        const Size(951, 669),
+      ]) {
+        for (final rotated in [false, true]) {
+          final padding = size.width <= 375
+              ? const FakeViewPadding(top: 20)
+              : rotated
+              ? const FakeViewPadding(left: 59, right: 59, bottom: 21)
+              : const FakeViewPadding(top: 59, bottom: 34);
+          t.view.physicalSize = rotated ? size.flipped : size;
+          t.view.padding = padding;
+          t.view.viewPadding = padding;
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull, reason: '$size rotated $rotated');
+          expect(
+            find.text('Play').hitTestable(),
+            findsOneWidget,
+            reason: '$size rotated $rotated',
+          );
+          await tap(t, 'Workout');
+          expect(find.text('Back to Live'), findsOneWidget);
+          await tap(t, 'Back to Live');
+        }
+      }
+    },
+  );
+  testWidgets('ending from the mini player returns to the unsaved draft', (
+    t,
+  ) async {
+    final music = await launch(t);
+    music.seconds = 6;
+    await tap(t, 'Open player');
+    await tap(t, 'Play');
+    await t.tap(find.byType(BackButton).first);
+    await t.pumpAndSettle();
+    await tap(t, 'Create Class');
+    await t.enterText(find.byType(TextField).first, 'Keep my draft');
+    await t.pumpAndSettle();
+    await tap(t, 'OK');
+    await tap(t, 'Live · Track A1');
+    await t.tap(find.byTooltip('End class'));
+    await t.pumpAndSettle();
+    await tap(t, 'End class');
+    expect(find.text('Keep my draft'), findsOneWidget);
+    expect(find.byTooltip('Resume live class'), findsNothing);
+    expect(music.playing, false);
+  });
+
+  testWidgets('a tap on the playing timeline cannot accidentally seek', (
+    t,
+  ) async {
+    final music = await launch(t);
+    music.seconds = 5;
+    await tap(t, 'Open player');
+    await tap(t, 'Play');
+    await t.tap(find.byType(Slider));
+    await t.pumpAndSettle();
+    expect(music.calls, ['load A1', 'play']);
+    await t.drag(find.byType(Slider), const Offset(45, 0));
+    await t.pumpAndSettle();
+    expect(music.calls.last, startsWith('seek '));
+    await tap(t, 'Pause');
+    await t.tap(find.byType(Slider));
+    await t.pumpAndSettle();
+    expect(music.calls.last, startsWith('seek '));
+  });
+
+  testWidgets(
+    'browse survives a live track change and reattaches to the correct song',
+    (t) async {
+      final music = await launch(t);
+      music.seconds = 5;
+      await tap(t, 'Open player');
+      await tap(t, 'Play');
+      await tap(t, 'Post');
+      music.ended = true;
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pumpAndSettle();
+      expect(music.current, 'B1');
+      expect(find.text('Track C1'), findsOneWidget);
+      await tap(t, 'Back to Live');
+      expect(find.text('Track B1'), findsOneWidget);
+      expect(music.calls, ['load A1', 'play', 'stop', 'load B1', 'play']);
+      await tap(t, 'Pause');
+    },
+  );
+  testWidgets(
+    'background preference applies immediately to an active session',
+    (t) async {
+      final music = await launch(t);
+      music.seconds = 6;
+      await tap(t, 'Open player');
+      await tap(t, 'Play');
+      await t.tap(find.byType(BackButton).first);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      await tap(t, 'Continue in background');
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await t.pumpAndSettle();
+      expect(music.playing, false);
+      expect(music.awake, false);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('Paused · Track A1'), findsOneWidget);
+      expect(music.calls, ['load A1', 'play', 'pause']);
+    },
+  );
 }

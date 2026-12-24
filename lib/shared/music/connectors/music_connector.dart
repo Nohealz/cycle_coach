@@ -21,6 +21,8 @@ class LibraryIssue implements Exception {
     'settings_unavailable' => 'Open Settings and find Cycle Coach under Apps.',
     'picker_unavailable' =>
       'The iPhone picker could not open. Choose songs below instead.',
+    'disconnected' =>
+      'Reconnect your library in Settings or use silent rehearsal.',
     'missing' =>
       'This track is missing. Replace it with a song in your library.',
     'prepare_failed' =>
@@ -41,6 +43,13 @@ abstract interface class DeviceLibrary {
   Future<PickedSongs?> pick({required bool single});
   Future<void> openSettings();
   Future<Uint8List?> artwork(String id);
+}
+
+/// A connector can fade its own audio. Never use a system or route volume here.
+abstract interface class SectionAudio {
+  bool get canFade;
+  Future<void> fadeOut(Duration duration);
+  void useBackgroundPlayback(bool enabled);
 }
 
 abstract interface class MusicConnector {

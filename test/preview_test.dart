@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
 import 'package:cycle_coach/preview/preview_library.dart';
 import 'package:cycle_coach/shared/data/song_repository.dart';
@@ -64,11 +65,16 @@ void main() {
     () async {
       final demo = demoTracks().first.withCues([cue]);
       final song = (await library.browse()).tracks.first.withCues([cue]);
-      final player = RidePlayer(library, [
-        (kind: PlaylistKind.pre, entry: demo),
-        (kind: PlaylistKind.workout, entry: song),
-        (kind: PlaylistKind.post, entry: demo.duplicate()),
-      ], elapsed: clock.now);
+      final player = RidePlayer(
+        library,
+        [
+          (kind: PlaylistKind.pre, entry: demo),
+          (kind: PlaylistKind.workout, entry: song),
+          (kind: PlaylistKind.post, entry: demo.duplicate()),
+        ],
+        elapsed: clock.now,
+        preferences: const Preferences().withValue(Pref.startWorkout, true),
+      );
       addTearDown(player.dispose);
       await player.toggle();
       time += const Duration(seconds: 3);

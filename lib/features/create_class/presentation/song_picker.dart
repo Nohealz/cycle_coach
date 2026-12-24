@@ -9,6 +9,7 @@ import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/music/connectors/web_upload_connector.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'music_tile.dart';
 
 class SongPicker extends ConsumerStatefulWidget {
@@ -46,7 +47,8 @@ class _PickerState extends ConsumerState<SongPicker>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    demo = !music.supported;
+    final prefs = ref.read(preferencesProvider);
+    demo = !music.supported || prefs.get(Pref.demo);
     if (!demo) connect();
   }
 
@@ -106,7 +108,20 @@ class _PickerState extends ConsumerState<SongPicker>
       error = null;
     });
     try {
-      if (request) await music.authorize();
+      final settings = ref.read(preferencesProvider.notifier);
+      if (ref.read(preferencesProvider).get(Pref.disconnected)) {
+        if (!request) {
+          setState(() {
+            updateAccess(LibraryAccess.undetermined);
+            busy = false;
+          });
+          return;
+        }
+        await music.authorize();
+        await settings.set(Pref.disconnected, false);
+      } else if (request) {
+        await music.authorize();
+      }
       final status = request ? LibraryAccess.authorized : await music.status();
       if (!mounted || current != generation) return;
       setState(() {
@@ -336,7 +351,9 @@ class _PickerState extends ConsumerState<SongPicker>
   Widget song(Entry entry) => MusicTile(
     key: ValueKey(entry.song.id),
     entry: entry,
-    device: demo ? null : music.device,
+    device: demo || !ref.read(preferencesProvider).get(Pref.artwork)
+        ? null
+        : music.device,
     selected: selected.containsKey(keyOf(entry)),
     single: widget.single,
     onTap: () => toggle(entry),

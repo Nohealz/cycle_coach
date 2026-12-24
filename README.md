@@ -14,13 +14,22 @@ Use **Try sample class** on a fresh installation for a 13-minute silent ride. Th
 
 The native connection uses the iPhone's authorized Music library. It needs no MusicKit web token. Cloud tracks depend on the signed-in account and connectivity. Check each track before class. The library browser follows familiar [djay browsing patterns](https://help.algoriddim.com/user-manual/djay-ios/music-library/navigating), with artwork, search and a source switch. Spotify and file uploads are unsupported.
 
-Use the track menu to copy once, replace or remove a song. Drag the handle to reorder. Open the cue editor, seek to a position and tap **Mark cue**. Save the class to commit draft changes. In the player, the checklist button checks track references before playback. Choosing another section pauses. Next and Previous continue if the class was playing. The player advances through Pre, Workout and Post. Backgrounding pauses the session.
+Use the track menu to copy once, replace or remove a song. Drag the handle to reorder. Open the cue editor, seek to a position and tap **Mark cue**. Save the class to commit draft changes. Use **OK** beside the title to close the keyboard. Tap the name to edit it again.
+
+### Teach a class
+
+- **Play** starts the first nonempty section. By default pre-workout loops until **Start Class**. Workout advances to post-workout automatically. **Start Cooldown** starts it early. Change these defaults independently in **Settings → Playback**.
+- Tap a section, song title or queue to read ahead. **Back to Live** follows the playing song and cue. Browsing times out after 30 seconds by default. **Play this track** asks before changing songs. Use the lock to prevent accidental playback changes.
+- Use **Mark cue** on the current song, or open another song and tap a cue to edit it. These edits save directly. The workout clock excludes pre-workout, cooldown and paused time. Time left covers the planned tracks and excludes any additional loops or waits.
+- Go back to Home or Classes and tap the mini player to return. Use **End class** to stop and release the session. Use **Classes → Rehearse silently** to practice with an existing music class without connecting.
+- Open the gear on Home to change cue warnings, pulse and motion, text size, section colors, screen wake, and playback behavior. **Disconnect** blocks library access within Cycle Coach until you reconnect. To revoke iOS permission too, use **Open music permissions**.
+- The [studio checklist](docs/studio-0.2.0.md) covers transition support and iPhone checks.
 
 ## Local iPhone preview on Windows
 
 Run `python tool/phone_preview.py` to open [the phone preview](http://127.0.0.1:8743/). It builds on first use, then reuses the compiled version. Keep the terminal open. This uses Python 3 and Flutter, with no Apple login, network music requests or iOS build.
 
-- Start **Try sample class**, press **Play** and switch from **1×** to **4×** or **12×** to rehearse cue transitions. At 12× the 13-minute sample lasts about 65 seconds.
+- Start **Try sample class**, press **Play** and switch from **1×** to **4×** or **12×** to rehearse cue transitions. Tap **Start Class** to leave the pre-workout loop. To run the whole 13-minute sample automatically in about 65 seconds, enable **Pre-workout to workout** first.
 - In **Create Class → Add Song → Open test library**, browse 30 fictional tracks and four playlists. Choose **Morning Arc**, then **Playlists → Climbs & endurance → Select all**. Look for **Add (8)** and 41:16. Search for “ridge” to check that the song stays checked. Turn off **Silent library** and refresh the library to try denied access. Turn it back on and retry.
 - Tap the current model to choose from nine sizes and use **Rotate** to change orientation without leaving a draft. The default is 402 × 874 points. The preview approximates safe areas and uses Flutter's iOS theme. See [iPhone sizes in points](https://useyourloaf.com/blog/iphone-17-screen-sizes/), [Apple's 18 Pro specifications](https://www.apple.com/iphone-18-pro/specs/) and [Duo measurements](https://randyventures.com/blog/iphone-duo-screen-sizes-and-layout-notes-for-developers/). Native permissions, Apple's picker, audio, routing, background behavior and touch input need a physical device.
 - Edit with `python tool/phone_preview.py --live` to launch [Flutter hot reload in Chrome](https://docs.flutter.dev/platform-integration/web/building) on port 8744. Press `r` after editing Dart and `q` to exit. Refresh the regular preview with `python tool/phone_preview.py --build` and reload the tab.
@@ -45,7 +54,7 @@ The widget tests use mock preferences, simulated music and the Flutter SDK fonts
 
 Saved classes are local to the device or browser profile. There is no account sync. In **Classes**, tap the backup icon, copy the JSON and save it in a private text file. Paste that text in the same screen to restore independent copies. Audio and developer credentials are excluded. IDs from other devices or providers can require **Replace track**.
 
-The first load converts legacy classes, songs and cues into a single versioned snapshot. The three original storage keys remain untouched. Each placement owns its cues. Older catalog preview links are retired. Reconnect old tracks with **Replace track**. The app blocks writes when loading fails. Preserve the app data when investigating a load failure.
+The first load converts legacy classes, songs and cues into a single versioned snapshot. The three original storage keys are kept for recovery until you explicitly delete all class data. Each placement owns its cues. Older catalog preview links are retired. Reconnect old tracks with **Replace track**. The app blocks writes when loading fails. Preserve the app data when investigating a load failure.
 
 ## Web
 

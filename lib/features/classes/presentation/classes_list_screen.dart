@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
+import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import '../data/class_repo.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
@@ -12,8 +14,10 @@ class ClassesListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final classes = ref.watch(classesProvider);
+    final active = ref.watch(sessionProvider);
     final repo = ref.read(classesProvider.notifier);
     return Scaffold(
+      bottomNavigationBar: const SessionBar(),
       appBar: AppBar(
         leading: const BackLink(),
         title: const Text('Classes'),
@@ -57,6 +61,7 @@ class ClassesListScreen extends ConsumerWidget {
               itemBuilder: (ctx, i) {
                 final r = rides[i];
                 final id = Uri.encodeQueryComponent(r.id);
+                final live = active?.id == r.id;
                 return Container(
                   padding: const EdgeInsets.fromLTRB(18, 12, 12, 16),
                   decoration: BoxDecoration(
@@ -76,6 +81,11 @@ class ClassesListScreen extends ConsumerWidget {
                                 if (action == 'duplicate') {
                                   await repo.save(
                                     r.duplicate('${r.name} (copy)'),
+                                  );
+                                } else if (live) {
+                                  notice(
+                                    context,
+                                    'End the live class before deleting it.',
                                   );
                                 } else if (await confirm(
                                       context,
@@ -128,16 +138,28 @@ class ClassesListScreen extends ConsumerWidget {
                         children: [
                           FilledButton.icon(
                             icon: const Icon(Icons.play_arrow_rounded),
-                            label: const Text('Play'),
-                            onPressed: () =>
-                                context.push('/class-player?id=$id'),
+                            label: Text(live ? 'Back to Live' : 'Play'),
+                            onPressed: () => context.push(
+                              live ? active!.location : '/class-player?id=$id',
+                            ),
                           ),
                           OutlinedButton.icon(
                             icon: const Icon(Icons.edit_outlined),
                             label: const Text('Edit'),
-                            onPressed: () =>
-                                context.push('/create-class?id=$id'),
+                            onPressed: live
+                                ? () => notice(
+                                    context,
+                                    'Edit cues from the player. End the session to change the playlist.',
+                                  )
+                                : () => context.push('/create-class?id=$id'),
                           ),
+                          if (!live && !r.entries.every(isDemo))
+                            TextButton.icon(
+                              onPressed: () =>
+                                  context.push('/class-player?id=$id&silent=1'),
+                              icon: const Icon(Icons.volume_off_outlined),
+                              label: const Text('Rehearse silently'),
+                            ),
                         ],
                       ),
                     ],

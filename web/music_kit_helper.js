@@ -69,7 +69,7 @@
       case 'configure':
         if (music && args.token === configuredToken) break;
         await loadSdk();
-        await MusicKit.configure({developerToken:args.token, app:{name:'Cycle Coach',build:'1.0.0'}});
+        await MusicKit.configure({developerToken:args.token, app:{name:'Cycle Coach',build:'0.2.0'}});
         music = MusicKit.getInstance();
         configuredToken = args.token;
         break;

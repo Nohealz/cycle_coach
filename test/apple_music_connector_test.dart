@@ -185,4 +185,42 @@ void main() {
       expect(methods, contains('stop'));
     },
   );
+  test(
+    'iOS queue requires opt-in and gain changes only apply to local playback',
+    () async {
+      final loads = <bool>[];
+      final fades = <int>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'pick':
+            return {
+              'tracks': [row],
+              'skipped': 0,
+            };
+          case 'load':
+            loads.add(call.arguments['background'] as bool);
+            return loads.length == 1 ? 'local' : null;
+          case 'fade':
+            fades.add(call.arguments['milliseconds'] as int);
+            return null;
+          case 'stop':
+            return null;
+          default:
+            fail('Unexpected call: ${call.method}');
+        }
+      });
+      final track = (await music.pick(single: true))!.tracks.single;
+      await music.load(track);
+      expect(music.canFade, true);
+      await music.fadeOut(const Duration(seconds: 3));
+      await music.stop();
+      expect(music.canFade, false);
+      music.useBackgroundPlayback(true);
+      await music.load(track);
+      expect(music.canFade, false);
+      await music.fadeOut(const Duration(seconds: 3));
+      expect(loads, [false, true]);
+      expect(fades, [3000]);
+    },
+  );
 }

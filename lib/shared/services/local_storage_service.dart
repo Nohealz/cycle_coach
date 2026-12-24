@@ -33,6 +33,15 @@ class LocalStorageService {
     return migrated;
   }
 
+  Future<void> removeLegacyData() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in ['classes', 'songs', 'cues']) {
+      if (prefs.containsKey(key) && !await prefs.remove(key)) {
+        throw StateError('Legacy data not removed');
+      }
+    }
+  }
+
   Future<void> save(List<Ride> rides) async {
     final prefs = await SharedPreferences.getInstance();
     final snapshot = encodeLibrary(rides);

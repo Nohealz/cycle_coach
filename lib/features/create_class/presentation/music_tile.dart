@@ -60,18 +60,9 @@ class MusicTile extends StatefulWidget {
 }
 
 class _MusicTileState extends State<MusicTile> {
-  // Resolve only visible thumbnails. Nothing is written into the class backup.
-  late final Future<Uint8List?>? artwork = widget.device?.artwork(
-    widget.entry.song.appleMusicId!,
-  );
-
   @override
   Widget build(BuildContext context) {
     final s = widget.entry.song;
-    final fallback = MusicBadge(
-      small: true,
-      seed: s.artist.codeUnits.fold<int>(0, (a, b) => a + b),
-    );
     return Semantics(
       button: true,
       selected: widget.selected,
@@ -82,21 +73,10 @@ class _MusicTileState extends State<MusicTile> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(
             children: [
-              FutureBuilder<Uint8List?>(
-                future: artwork,
-                builder: (_, snapshot) {
-                  if (!snapshot.hasData) return fallback;
-                  return ClipRRect(
-                    borderRadius: BorderRadius.circular(9),
-                    child: Image.memory(
-                      snapshot.data!,
-                      width: 46,
-                      height: 46,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => fallback,
-                    ),
-                  );
-                },
+              TrackArtwork(
+                key: ValueKey((s.id, widget.device)),
+                entry: widget.entry,
+                device: widget.device,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -140,6 +120,48 @@ class _MusicTileState extends State<MusicTile> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class TrackArtwork extends StatefulWidget {
+  const TrackArtwork({super.key, required this.entry, required this.device});
+  final Entry entry;
+  final DeviceLibrary? device;
+  @override
+  State<TrackArtwork> createState() => _TrackArtworkState();
+}
+
+class _TrackArtworkState extends State<TrackArtwork> {
+  // Resolve only visible thumbnails. Nothing is written into the class backup.
+  late final Future<Uint8List?>? artwork =
+      widget.entry.song.appleMusicId == null
+      ? null
+      : widget.device?.artwork(widget.entry.song.appleMusicId!);
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.entry.song;
+    final fallback = MusicBadge(
+      small: true,
+      seed: s.artist.codeUnits.fold<int>(0, (a, b) => a + b),
+    );
+
+    return FutureBuilder<Uint8List?>(
+      future: artwork,
+      builder: (_, snapshot) {
+        if (!snapshot.hasData) return fallback;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(9),
+          child: Image.memory(
+            snapshot.data!,
+            width: 46,
+            height: 46,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => fallback,
+          ),
+        );
+      },
     );
   }
 }
