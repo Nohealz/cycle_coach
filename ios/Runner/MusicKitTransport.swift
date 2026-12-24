@@ -100,7 +100,7 @@ final class MusicKitTransport {
     guard let rows = args["tracks"] as? [[String: String]],
           let start = args["start"] as? Int, rows.indices.contains(start)
     else { throw TransportError.missing }
-    var entries: [MusicPlayer.Queue.Entry] = []
+    var entries: [MusicKit.MusicPlayer.Queue.Entry] = []
     var ordered: [Track] = []
     var ids = Set<String>()
     for row in rows {
@@ -111,7 +111,7 @@ final class MusicKitTransport {
       let song = try await resolver.song(id)
       guard ticket == generation else { throw TransportError.cancelled }
       guard let duration = song.duration, duration > 0 else { throw TransportError.unplayable }
-      entries.append(MusicPlayer.Queue.Entry(song))
+      entries.append(.init(song))
       ordered.append(Track(occurrence: occurrence, duration: duration))
     }
     tracks = ordered
@@ -120,7 +120,8 @@ final class MusicKitTransport {
     inClass = args["inClass"] as? Bool == true
     player.queue = ApplicationMusicPlayer.Queue(entries, startingAt: entries[start])
     player.state.shuffleMode = .off
-    player.state.repeatMode = looping ? MusicPlayer.RepeatMode.all : MusicPlayer.RepeatMode.none
+    let repeatMode: MusicKit.MusicPlayer.RepeatMode = looping ? .all : .none
+    player.state.repeatMode = repeatMode
     try await player.prepareToPlay()
     guard ticket == generation else { throw TransportError.cancelled }
     guard player.queue.entries.count == tracks.count else { throw TransportError.changed }
