@@ -8,11 +8,14 @@ import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'cue_display.dart';
 import 'queue_browser.dart';
 
+// Freeze the rows displaced by the coaching panel while browsing ahead.
+typedef TimelineLayout = ({bool foldCurrent, int? preview, int? highlight});
+
 typedef TimelineAnchor = ({
   int index,
   Duration position,
   Size? cards,
-  int? highlighted,
+  TimelineLayout layout,
 });
 
 /// Build track rows lazily. When the instructor scrolls away, keep the
@@ -36,15 +39,26 @@ class LiveTimeline extends StatelessWidget {
   final ScrollController scroll;
   final GlobalKey cardsKey;
 
-  // Highlight an occurrence by queue position, even for repeated copies of
-  // the same recording. A looping pre-workout has its own repeat control.
-  static int? highlightedTrack(RidePlayer p) =>
-      p.preferences.get(Pref.nextTrack) &&
-          p.cues.next == null &&
-          !p.finished &&
-          p.boundary != Boundary.repeat
-      ? p.nextIndex
-      : null;
+  static TimelineLayout layoutFor(RidePlayer p) {
+    final afterLast = p.cues.next == null && !p.finished;
+    final fold = afterLast && p.hasStarted && !p.waiting;
+    final showNext = afterLast && p.preferences.get(Pref.nextTrack);
+    // A manual boundary is not a promise that music is about to start.
+    final preview =
+        fold &&
+            showNext &&
+            (p.boundary == Boundary.advance || p.boundary == Boundary.repeat)
+        ? p.nextIndex
+        : null;
+    return (
+      foldCurrent: fold,
+      preview: preview,
+      highlight: showNext && preview == null && p.boundary != Boundary.repeat
+          ? p.nextIndex
+          : null,
+    );
+  }
+
   final TrackActions actions;
   final VoidCallback turnOffRepeat;
   final int? expanded;
@@ -84,14 +98,20 @@ class LiveTimeline extends StatelessWidget {
         ? p.queue.length
         : p.queue.indexWhere((q) => q.kind != kind, first);
     final count = (limit < 0 ? p.queue.length : limit) - first;
-    final highlighted = anchor == null
-        ? highlightedTrack(p)
-        : anchor!.highlighted;
+    final layout = anchor?.layout ?? layoutFor(p);
+    final preview = layout.preview;
     // Keep a changing cue from pushing the song being read out of view.
     Widget coachingCards() {
       final panel = ListenableBuilder(
         listenable: p,
-        builder: (_, _) => CueDisplay(p, compact: compact),
+        builder: (_, _) => CueDisplay(
+          p,
+          compact: compact,
+          foldCurrent: layout.foldCurrent && first == p.index,
+          preview: first == p.index && p.cues.next == null ? preview : null,
+          expanded: expanded == preview,
+          actions: actions,
+        ),
       );
       return LayoutBuilder(
         builder: (context, box) {
@@ -116,9 +136,11 @@ class LiveTimeline extends StatelessWidget {
       final track = p.queue[index];
       final lead = kind == null && index == first;
       final cues = _upcoming(index);
+      final inPanel = kind == null && index == preview && !lead;
       final divide =
           kind == null &&
           index > first &&
+          !inPanel &&
           track.kind != p.queue[index - 1].kind;
       return MotionSize(
         alignment: Alignment.topCenter,
@@ -132,7 +154,8 @@ class LiveTimeline extends StatelessWidget {
               expanded: expanded == index && cues.isNotEmpty,
               cues: cues,
               lead: lead,
-              highlighted: kind == null && index == highlighted,
+              highlighted: kind == null && index == layout.highlight,
+              headerInPanel: inPanel || (lead && layout.foldCurrent),
               actions: actions,
             ),
             if (index == p.lastPre && p.repeatsPre)
@@ -150,7 +173,10 @@ class LiveTimeline extends StatelessWidget {
                   spacing: 12,
                   children: [
                     const Text('Pre-workout repeats'),
-                    if (lead && index == p.index && p.cues.next == null)
+                    if (lead &&
+                        index == p.index &&
+                        p.cues.next == null &&
+                        preview == null)
                       TrackCountdown(
                         p,
                         color: sectionColor(track.kind, p.preferences),

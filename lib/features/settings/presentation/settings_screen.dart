@@ -483,7 +483,10 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                 toggle(
                   Pref.nextTrack,
                   'Highlight next track',
-                  help: 'Show a countdown on the next song after the last cue.',
+                  help:
+                      'After the last cue, show the next song and its first cue. '
+                      'The timer counts down to the song change. With pulses on, '
+                      'the panel pulses for the warning interval.',
                 ),
                 textSize(Pref.cueSize, 'Cue text size'),
                 toggle(

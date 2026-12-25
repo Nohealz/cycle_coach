@@ -1,6 +1,6 @@
 import 'widget_helpers.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:cycle_coach/features/class_player/presentation/queue_browser.dart';
+import 'package:cycle_coach/features/class_player/presentation/cue_display.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSearchTextField;
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
@@ -832,7 +832,7 @@ void main() {
       expect(find.text('Track B1'), findsOneWidget);
       final nextSong = find.ancestor(
         of: find.text('NEXT TRACK'),
-        matching: find.byType(TimelineTrack),
+        matching: find.byType(CueDisplay),
       );
       expect(
         find.descendant(of: nextSong, matching: find.text('Track B1')),

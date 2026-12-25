@@ -96,6 +96,29 @@ class TrackCountdown extends StatelessWidget {
   );
 }
 
+// The same artwork policy applies before Play and in the live countdown.
+TrackArtwork? timelineArtwork(
+  BuildContext context,
+  RidePlayer player,
+  int index,
+) {
+  final entry = player.queue[index].entry;
+  final device = player.music.device;
+  if (!player.preferences.get(Pref.artwork) ||
+      player.disconnected ||
+      player.silent ||
+      entry.song.source != player.music.source ||
+      device == null ||
+      MediaQuery.sizeOf(context).width < 360) {
+    return null;
+  }
+  return TrackArtwork(
+    key: ValueKey((entry.song.id, device)),
+    entry: entry,
+    device: device,
+  );
+}
+
 /// Shared by the continuous timeline and the full section browser.
 class TimelineTrack extends StatelessWidget {
   const TimelineTrack(
@@ -107,13 +130,14 @@ class TimelineTrack extends StatelessWidget {
     required this.cues,
     required this.lead,
     required this.highlighted,
+    this.headerInPanel = false,
   });
   final RidePlayer p;
   final int index;
   final bool expanded;
   final TrackActions actions;
   final List<CueCard> cues;
-  final bool lead, highlighted;
+  final bool lead, highlighted, headerInPanel;
 
   @override
   Widget build(BuildContext context) {
@@ -128,20 +152,15 @@ class TimelineTrack extends StatelessWidget {
     final canEdit = actions.edit != null;
     final number = index - p.first(q.kind) + 1;
     final upNext = highlighted && index == p.nextIndex && index > p.index;
-    final showArtwork =
-        highlighted &&
-        p.preferences.get(Pref.artwork) &&
-        !p.disconnected &&
-        !p.silent &&
-        e.song.source == p.music.source &&
-        p.music.device != null &&
-        MediaQuery.sizeOf(context).width >= 360;
+    final artwork = highlighted ? timelineArtwork(context, p, index) : null;
     final color = expanded || live ? accent : muted;
     final duration = AppMotion.duration(context, AppMotion.expand);
+    // Fold the full row into the panel without unmounting its disclosure.
+    final folded = headerInPanel && !expanded;
     return AnimatedContainer(
       duration: duration,
       curve: AppMotion.ease,
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: EdgeInsets.only(bottom: folded ? 0 : 8),
       decoration: BoxDecoration(
         color: live
             ? Color.alphaBlend(accent.withValues(alpha: .065), panel)
@@ -150,6 +169,7 @@ class TimelineTrack extends StatelessWidget {
             : panel,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
+          width: folded ? 0 : 1,
           color: live || expanded
               ? accent.withValues(alpha: .58)
               : highlighted
@@ -159,78 +179,76 @@ class TimelineTrack extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Semantics(
-            expanded: expandable ? expanded : null,
-            child: InkWell(
-              onTap: expandable
-                  ? () => actions.toggleRow(context, index)
-                  : null,
-              borderRadius: BorderRadius.circular(16),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 11, 8, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    MotionReveal(
-                      open: highlighted,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Row(
-                          children: [
-                            Icon(
-                              live
-                                  ? Icons.graphic_eq
-                                  : Icons.queue_music_rounded,
-                              color: accent,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 7),
-                            Expanded(
-                              child: Text(
+          MotionReveal(
+            open: !headerInPanel,
+            child: Semantics(
+              expanded: expandable ? expanded : null,
+              child: InkWell(
+                onTap: expandable
+                    ? () => actions.toggleRow(context, index)
+                    : null,
+                borderRadius: BorderRadius.circular(16),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 11, 8, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      MotionReveal(
+                        open: highlighted,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: [
+                              Icon(
                                 live
-                                    ? 'CURRENT TRACK'
-                                    : index < p.index
-                                    ? 'PLAYED'
-                                    : q.kind != p.kind
-                                    ? 'NEXT SECTION'
-                                    : 'NEXT TRACK',
-                                style: accentLabel.copyWith(color: accent),
+                                    ? Icons.graphic_eq
+                                    : Icons.queue_music_rounded,
+                                color: accent,
+                                size: 18,
                               ),
-                            ),
-                            // Keep this line the same height if the live song
-                            // catches up while the rider is browsing ahead.
-                            Flexible(
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Visibility.maintain(
-                                    visible: upNext,
-                                    child: TrackCountdown(p, color: accent),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  live
+                                      ? 'CURRENT TRACK'
+                                      : index < p.index
+                                      ? 'PLAYED'
+                                      : q.kind != p.kind
+                                      ? 'NEXT SECTION'
+                                      : 'NEXT TRACK',
+                                  style: accentLabel.copyWith(color: accent),
+                                ),
+                              ),
+                              // Keep this line the same height if the live song
+                              // catches up while the rider is browsing ahead.
+                              Flexible(
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Visibility.maintain(
+                                      visible: upNext,
+                                      child: TrackCountdown(p, color: accent),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    Row(
-                      children: [
-                        MotionSize(
-                          alignment: Alignment.centerLeft,
-                          child: showArtwork
-                              ? TrackArtwork(
-                                  key: ValueKey(e.song.id),
-                                  entry: e,
-                                  device: p.music.device,
-                                )
-                              : SizedBox(
+                      Row(
+                        children: [
+                          MotionSize(
+                            alignment: Alignment.centerLeft,
+                            child:
+                                artwork ??
+                                SizedBox(
                                   width: 24,
                                   child: MotionSwap(
                                     live,
                                     child: live
-                                        ? _LevelIndicator(p, accent)
+                                        ? LiveLevelIndicator(p, accent)
                                         : Text(
                                             '$number',
                                             style: digits.copyWith(
@@ -239,135 +257,145 @@ class TimelineTrack extends StatelessWidget {
                                           ),
                                   ),
                                 ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              MotionSize(
-                                alignment: Alignment.topLeft,
-                                child: AnimatedDefaultTextStyle(
-                                  duration: duration,
-                                  curve: AppMotion.ease,
-                                  style: DefaultTextStyle.of(context).style
-                                      .copyWith(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: lead
-                                            ? 20
-                                            : highlighted
-                                            ? 18
-                                            : 16,
-                                        color: live ? accent : Colors.white,
-                                      ),
-                                  child: Text(
-                                    e.displayTitle,
-                                    maxLines: expanded ? null : 2,
-                                    overflow: expanded
-                                        ? null
-                                        : TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                MotionSize(
+                                  alignment: Alignment.topLeft,
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: duration,
+                                    curve: AppMotion.ease,
+                                    style: DefaultTextStyle.of(context).style
+                                        .copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: lead
+                                              ? 20
+                                              : highlighted
+                                              ? 18
+                                              : 16,
+                                          color: live ? accent : Colors.white,
+                                        ),
+                                    child: Text(
+                                      e.displayTitle,
+                                      maxLines: expanded ? null : 2,
+                                      overflow: expanded
+                                          ? null
+                                          : TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              Text(
-                                e.displaySubtitle,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: muted,
-                                  fontSize: 13,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              AnimatedDefaultTextStyle(
-                                duration: duration,
-                                style: DefaultTextStyle.of(
-                                  context,
-                                ).style.copyWith(fontSize: 12, color: color),
-                                child: Text(
-                                  expandable
-                                      ? '${durationToMMSS(e.song.duration)}   ·   $cueSummary'
-                                      : durationToMMSS(e.song.duration),
-                                ),
-                              ),
-                              if (upNext && p.boundary == Boundary.hold)
                                 Text(
-                                  'Manual start',
-                                  style: TextStyle(color: accent, fontSize: 13),
-                                ),
-                              if (p.trackProblems[e.song.id] case final issue?)
-                                Text(
-                                  issue,
+                                  e.displaySubtitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    color: Colors.amber,
+                                    color: muted,
                                     fontSize: 13,
                                   ),
                                 ),
-                            ],
-                          ),
-                        ),
-                        MotionSize(
-                          alignment: Alignment.centerRight,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (canEdit && !expandable)
-                                PopupMenuButton<String>(
-                                  popUpAnimationStyle: AppMotion.menu(context),
-                                  tooltip: 'Edit song',
-                                  icon: const Icon(
-                                    Icons.edit_outlined,
-                                    size: 19,
-                                  ),
-                                  itemBuilder: (_) => [
-                                    PopupMenuItem(
-                                      value: 'cue',
-                                      child: Text(
-                                        live ? 'Mark cue' : 'Add cue',
-                                      ),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'theme',
-                                      child: Text('Edit theme'),
-                                    ),
-                                  ],
-                                  onSelected: (item) => item == 'cue'
-                                      ? actions.edit?.call(index, null)
-                                      : actions.theme?.call(index),
-                                )
-                              else if (canEdit && lead)
-                                IconButton(
-                                  tooltip: 'Edit song theme',
-                                  onPressed: () => actions.theme?.call(index),
-                                  icon: const Icon(
-                                    Icons.edit_outlined,
-                                    size: 19,
-                                  ),
-                                ),
-                              if (expandable)
-                                AnimatedRotation(
-                                  turns: expanded ? .5 : 0,
+                                const SizedBox(height: 3),
+                                AnimatedDefaultTextStyle(
                                   duration: duration,
-                                  curve: AppMotion.ease,
-                                  child: Icon(Icons.expand_more, color: color),
-                                )
-                              else if (!live)
-                                IconButton(
-                                  tooltip: 'Play this track',
-                                  onPressed: p.locked || p.busy
-                                      ? null
-                                      : () => actions.play(index),
-                                  icon: Icon(
-                                    Icons.play_circle_outline,
-                                    color: p.locked || p.busy ? null : accent,
+                                  style: DefaultTextStyle.of(
+                                    context,
+                                  ).style.copyWith(fontSize: 12, color: color),
+                                  child: Text(
+                                    expandable
+                                        ? '${durationToMMSS(e.song.duration)}   ·   $cueSummary'
+                                        : durationToMMSS(e.song.duration),
                                   ),
                                 ),
-                            ],
+                                if (upNext && p.boundary == Boundary.hold)
+                                  Text(
+                                    'Manual start',
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                if (p.trackProblems[e.song.id]
+                                    case final issue?)
+                                  Text(
+                                    issue,
+                                    style: const TextStyle(
+                                      color: Colors.amber,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          MotionSize(
+                            alignment: Alignment.centerRight,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (canEdit && !expandable)
+                                  PopupMenuButton<String>(
+                                    popUpAnimationStyle: AppMotion.menu(
+                                      context,
+                                    ),
+                                    tooltip: 'Edit song',
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 19,
+                                    ),
+                                    itemBuilder: (_) => [
+                                      PopupMenuItem(
+                                        value: 'cue',
+                                        child: Text(
+                                          live ? 'Mark cue' : 'Add cue',
+                                        ),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'theme',
+                                        child: Text('Edit theme'),
+                                      ),
+                                    ],
+                                    onSelected: (item) => item == 'cue'
+                                        ? actions.edit?.call(index, null)
+                                        : actions.theme?.call(index),
+                                  )
+                                else if (canEdit && lead)
+                                  IconButton(
+                                    tooltip: 'Edit song theme',
+                                    onPressed: () => actions.theme?.call(index),
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 19,
+                                    ),
+                                  ),
+                                if (expandable)
+                                  AnimatedRotation(
+                                    turns: expanded ? .5 : 0,
+                                    duration: duration,
+                                    curve: AppMotion.ease,
+                                    child: Icon(
+                                      Icons.expand_more,
+                                      color: color,
+                                    ),
+                                  )
+                                else if (!live)
+                                  IconButton(
+                                    tooltip: 'Play this track',
+                                    onPressed: p.locked || p.busy
+                                        ? null
+                                        : () => actions.play(index),
+                                    icon: Icon(
+                                      Icons.play_circle_outline,
+                                      color: p.locked || p.busy ? null : accent,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -438,7 +466,9 @@ class TimelineTrack extends StatelessWidget {
                   p.preferences.get(Pref.animate),
             )
           else
-            for (final cue in cues) _cue(context, cue, accent),
+            // The first instruction is already visible in the countdown.
+            for (final cue in headerInPanel ? cues.skip(1) : cues)
+              _cue(context, cue, accent),
         ],
       ),
     );
@@ -525,8 +555,8 @@ class _UpcomingCuesState extends State<_UpcomingCues> {
 
 /// Sample the playback clock so the bars pause with the song. No extra ticker
 /// runs for offscreen rows or for people who have requested reduced motion.
-class _LevelIndicator extends StatelessWidget {
-  const _LevelIndicator(this.p, this.accent);
+class LiveLevelIndicator extends StatelessWidget {
+  const LiveLevelIndicator(this.p, this.accent, {super.key});
   final RidePlayer p;
   final Color accent;
   @override

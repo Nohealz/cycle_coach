@@ -242,7 +242,7 @@ class _StudioState extends ConsumerState<_Studio> {
               index: p.index,
               position: p.position,
               cards: cardsKey.currentContext?.size,
-              highlighted: LiveTimeline.highlightedTrack(p),
+              layout: LiveTimeline.layoutFor(p),
             )
           : null;
     });
