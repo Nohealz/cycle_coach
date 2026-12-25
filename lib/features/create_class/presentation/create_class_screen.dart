@@ -87,6 +87,7 @@ class _DraftState extends ConsumerState<_Draft> {
           'Discard changes?',
           'Your saved class and cues will stay unchanged.',
           'Discard',
+          destructive: true,
         )) {
       return;
     }
@@ -104,6 +105,7 @@ class _DraftState extends ConsumerState<_Draft> {
           'Start over?',
           'Clear tracks and cues from this draft? Changes only apply when you save.',
           'Start Over',
+          destructive: true,
         ) ||
         !mounted) {
       return;
@@ -120,6 +122,7 @@ class _DraftState extends ConsumerState<_Draft> {
   Future<void> save() async {
     if (saving) return;
     if (name.text.trim().isEmpty) {
+      nameFocus.requestFocus();
       notice(context, 'Give this class a name.');
       return;
     }
@@ -182,7 +185,9 @@ class _DraftState extends ConsumerState<_Draft> {
     finishName();
     final selected = await Navigator.push<List<Entry>>(
       context,
-      MaterialPageRoute(builder: (_) => SongPicker(single: replace != null)),
+      MaterialPageRoute(
+        builder: (_) => SongPicker(single: replace != null, section: kind),
+      ),
     );
     if (!mounted || selected == null || selected.isEmpty) return;
     final list = sections[kind]!;
@@ -247,15 +252,38 @@ class _DraftState extends ConsumerState<_Draft> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final option in [
-                'Copy song',
-                if (clipboard != null) ...['Paste above', 'Paste below'],
-                'Replace track',
-                'Remove',
+              ListTile(
+                title: Text(
+                  entry.displayTitle,
+                  style: heading,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${kind.title}  ·  ${durationToMMSS(entry.song.duration)}  ·  ${cueCount(entry.cues.length)}',
+                ),
+              ),
+              const Divider(),
+              for (final (label, icon) in [
+                ('Edit cues', Icons.sticky_note_2_outlined),
+                ('Copy song', Icons.copy_outlined),
+                if (clipboard != null) ...[
+                  ('Paste above', Icons.vertical_align_top),
+                  ('Paste below', Icons.vertical_align_bottom),
+                ],
+                ('Replace track', Icons.swap_horiz_rounded),
+                ('Remove', Icons.remove_circle_outline),
               ])
                 ListTile(
-                  title: Text(option),
-                  onTap: () => Navigator.pop(ctx, option),
+                  leading: Icon(icon),
+                  textColor: label == 'Remove'
+                      ? Theme.of(ctx).colorScheme.error
+                      : null,
+                  iconColor: label == 'Remove'
+                      ? Theme.of(ctx).colorScheme.error
+                      : null,
+                  title: Text(label),
+                  onTap: () => Navigator.pop(ctx, label),
                 ),
             ],
           ),
@@ -264,6 +292,8 @@ class _DraftState extends ConsumerState<_Draft> {
     );
     if (!mounted) return;
     switch (action) {
+      case 'Edit cues':
+        await cues(kind, index);
       case 'Copy song':
         setState(() => clipboard = entry);
         notice(context, 'Copied song, theme and cues for one paste.');
@@ -274,6 +304,16 @@ class _DraftState extends ConsumerState<_Draft> {
       case 'Replace track':
         await add(kind, replace: index);
       case 'Remove':
+        if (!await confirm(
+              context,
+              'Remove song?',
+              'Remove “${entry.displayTitle}” and its cues from ${kind.title}? The song stays in your music library.',
+              'Remove',
+              destructive: true,
+            ) ||
+            !mounted) {
+          return;
+        }
         edit(() => list.removeAt(index));
     }
   }
@@ -342,6 +382,7 @@ class _DraftState extends ConsumerState<_Draft> {
                     child: Builder(
                       builder: (context) {
                         final items = sections[kind]!;
+                        final accent = sectionColor(kind, prefs);
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -352,9 +393,7 @@ class _DraftState extends ConsumerState<_Draft> {
                               children: [
                                 Text(
                                   kind.title,
-                                  style: heading.copyWith(
-                                    color: sectionColor(kind, prefs),
-                                  ),
+                                  style: heading.copyWith(color: accent),
                                 ),
                                 Text(
                                   durationToMMSS(Ride.totalTime(items)),
@@ -500,12 +539,19 @@ class _DraftState extends ConsumerState<_Draft> {
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: accent,
+                                    foregroundColor: ink,
+                                  ),
                                   onPressed: () => add(kind),
                                   icon: const Icon(Icons.add),
                                   label: const Text('Add Song'),
                                 ),
                                 if (clipboard != null)
                                   OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: accent,
+                                    ),
                                     onPressed: () => paste(kind, items.length),
                                     icon: const Icon(Icons.content_paste),
                                     label: const Text('Paste Song'),
@@ -517,13 +563,17 @@ class _DraftState extends ConsumerState<_Draft> {
                       },
                     ),
                   ),
-                Center(
-                  child: TextButton.icon(
-                    onPressed: reset,
-                    icon: const Icon(Icons.restart_alt),
-                    label: const Text('Start Over'),
+                if (sections.values.any((items) => items.isNotEmpty))
+                  Center(
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(context).colorScheme.error,
+                      ),
+                      onPressed: reset,
+                      icon: const Icon(Icons.restart_alt),
+                      label: const Text('Start Over'),
+                    ),
                   ),
-                ),
               ],
             ),
           ),

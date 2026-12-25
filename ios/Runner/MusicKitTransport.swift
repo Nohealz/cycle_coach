@@ -1,59 +1,106 @@
 import AVFoundation
 import Flutter
 import Foundation
-import MediaPlayer // Metadata for saved library references, never playback.
 import MusicKit
 
-/// Resolve only the user's authorized local library. An old MPMediaItem
-/// persistent ID is never sent to Apple as a catalog ID.
-actor LibraryResolver {
-  private var cache: [String: MusicKit.Song] = [:]
+enum TransportError: String, Error {
+  case missing, unplayable, ambiguous, changed, cancelled
+  case noMatch = "no_match"
+  case differentRecording = "different_recording"
+  case lookupFailed = "lookup_failed"
+}
 
-  func song(_ id: String) async throws -> MusicKit.Song {
-    guard let item = LibraryQuery.item(id), item.playbackDuration > 0 else {
-      throw TransportError.missing
-    }
-    let title = item.title ?? ""
-    let artist = item.artist ?? ""
-    let album = item.albumTitle ?? ""
-    let seconds = item.playbackDuration
-    func sameRecording(_ song: MusicKit.Song) -> Bool {
-      guard let duration = song.duration, duration.isFinite, abs(duration - seconds) < 1.5 else {
-        return false
-      }
-      return (title.isEmpty || song.title.caseInsensitiveCompare(title) == .orderedSame)
-        && (artist.isEmpty || song.artistName.caseInsensitiveCompare(artist) == .orderedSame)
-        && (album.isEmpty || (song.albumTitle ?? "").caseInsensitiveCompare(album) == .orderedSame)
-    }
-    if let cached = cache[id], sameRecording(cached) { return cached }
+/// Keep the picked recording separate from the class occurrence and theme.
+/// A MediaPlayer ID can stop resolving even while the song is in MusicKit.
+struct LibraryRecording: Hashable {
+  let id: String
+  let title: String
+  let artist: String
+  let album: String
+  let seconds: TimeInterval
 
-    // Local MusicKit IDs usually match the decimal persistent ID. Verify
-    // metadata too. Never guess between recordings if IDs differ.
-    var direct = MusicLibraryRequest<MusicKit.Song>()
-    direct.filter(matching: \.id, equalTo: MusicItemID(id))
-    let directResponse = try? await direct.response()
-    let resolved: MusicKit.Song
-    if let exact = directResponse?.items.first(where: { $0.id.rawValue == id && sameRecording($0) }) {
-      resolved = exact
-    } else {
-      guard !title.isEmpty, !artist.isEmpty else { throw TransportError.unplayable }
-      var lookup = MusicLibraryRequest<MusicKit.Song>()
-      lookup.filter(text: title)
-      let candidates = try await lookup.response().items.filter(sameRecording)
-      guard candidates.count == 1, let match = candidates.first else {
-        throw TransportError.unplayable
-      }
-      resolved = match
+  private func normalized(_ text: String) -> String {
+    text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+  }
+
+  private func sameLength(_ other: LibraryRecording) -> Bool {
+    other.seconds > 0 && abs(other.seconds - seconds) < 1.5
+  }
+
+  // A verified library ID can survive an album label change. Never rely on
+  // the ID alone if another song has taken its place.
+  func identifies(_ other: LibraryRecording) -> Bool {
+    id == other.id && sameLength(other)
+      && (title == "Untitled" || normalized(title) == normalized(other.title))
+      && (artist == "Unknown artist" || normalized(artist) == normalized(other.artist))
+  }
+
+  func matchIndex(in candidates: [LibraryRecording]) throws -> Int {
+    if let exact = candidates.firstIndex(where: identifies) { return exact }
+    guard !title.isEmpty, title != "Untitled", !artist.isEmpty, artist != "Unknown artist"
+    else { throw TransportError.noMatch }
+    let sameSong = candidates.indices.filter {
+      normalized(candidates[$0].title) == normalized(title)
+        && normalized(candidates[$0].artist) == normalized(artist)
     }
-    guard resolved.playParameters != nil else { throw TransportError.unplayable }
-    if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
-    cache[id] = resolved
-    return resolved
+    guard !sameSong.isEmpty else { throw TransportError.noMatch }
+    let matches = sameSong.filter {
+      sameLength(candidates[$0]) && (album.isEmpty || normalized(candidates[$0].album) == normalized(album))
+    }
+    guard let index = matches.first else { throw TransportError.differentRecording }
+    guard matches.count == 1 else { throw TransportError.ambiguous }
+    return index
   }
 }
 
-enum TransportError: String, Error {
-  case missing, unplayable, changed, cancelled
+private extension LibraryRecording {
+  init(_ row: [String: Any]) throws {
+    guard let id = row["id"] as? String, !id.isEmpty,
+          let title = row["title"] as? String, let artist = row["artist"] as? String,
+          let seconds = (row["seconds"] as? NSNumber)?.doubleValue, seconds.isFinite, seconds > 0
+    else { throw TransportError.missing }
+    self.init(id: id, title: title, artist: artist, album: row["album"] as? String ?? "", seconds: seconds)
+  }
+
+  init(_ song: MusicKit.Song) {
+    self.init(id: song.id.rawValue, title: song.title, artist: song.artistName,
+              album: song.albumTitle ?? "", seconds: song.duration ?? 0)
+  }
+}
+
+/// Only query the authorized on-device library, never the Apple Music catalog.
+actor LibraryResolver {
+  private var checked: [LibraryRecording: (song: MusicKit.Song, time: TimeInterval)] = [:]
+
+  func song(_ reference: LibraryRecording, checking: Bool = false) async throws -> MusicKit.Song {
+    // A fresh check always consults MusicKit. The ensuing queue can reuse the
+    // same result without searching again for every song when Play is tapped.
+    let now = ProcessInfo.processInfo.systemUptime
+    if !checking, let cached = checked[reference], now - cached.time < 60 { return cached.song }
+    checked[reference] = nil
+    var direct = MusicLibraryRequest<MusicKit.Song>()
+    direct.filter(matching: \.id, equalTo: MusicItemID(reference.id))
+    let response = try? await direct.response()
+    let resolved: MusicKit.Song
+    if let exact = response?.items.first(where: { reference.identifies(LibraryRecording($0)) }) {
+      resolved = exact
+    } else {
+      var lookup = MusicLibraryRequest<MusicKit.Song>()
+      lookup.filter(text: reference.title)
+      let candidates: [MusicKit.Song]
+      do {
+        candidates = Array(try await lookup.response().items)
+      } catch {
+        throw TransportError.lookupFailed
+      }
+      let index = try reference.matchIndex(in: candidates.map { LibraryRecording($0) })
+      resolved = candidates[index]
+    }
+    guard resolved.playParameters != nil else { throw TransportError.unplayable }
+    if checked.count >= 256 { checked.removeAll(keepingCapacity: true) }
+    checked[reference] = (resolved, now)
+    return resolved
+  }
 }
 
 /// MusicKit owns the whole contiguous run, including any pre-workout loop.
@@ -76,10 +123,6 @@ final class MusicKitTransport {
   private var previousAlerts: Bool?
   private var explicitPause = false
 
-  func available(_ id: String) async -> Bool {
-    (try? await resolver.song(id)) != nil
-  }
-
   func stop() {
     generation += 1
     if #available(iOS 18.0, *) { player.transition = .none }
@@ -98,7 +141,7 @@ final class MusicKitTransport {
   private func load(_ args: [String: Any]) async throws {
     stop()
     let ticket = generation
-    guard let rows = args["tracks"] as? [[String: String]],
+    guard let rows = args["tracks"] as? [[String: Any]],
           let start = args["start"] as? Int, rows.indices.contains(start)
     else { throw TransportError.missing }
     let (entries, ordered) = try await resolve(rows, ticket: ticket)
@@ -116,17 +159,17 @@ final class MusicKitTransport {
     player.playbackTime = 0
   }
 
-  private func resolve(_ rows: [[String: String]], ticket: Int) async throws
+  private func resolve(_ rows: [[String: Any]], ticket: Int) async throws
     -> ([MusicKit.MusicPlayer.Queue.Entry], [Track]) {
     var entries: [MusicKit.MusicPlayer.Queue.Entry] = []
     var ordered: [Track] = []
     var ids = Set<String>()
     for row in rows {
-      guard let id = row["id"], let occurrence = row["occurrence"],
+      guard let occurrence = row["occurrence"] as? String,
             !occurrence.isEmpty, ids.insert(occurrence).inserted else {
         throw TransportError.missing
       }
-      let song = try await resolver.song(id)
+      let song = try await resolver.song(LibraryRecording(row))
       guard ticket == generation else { throw TransportError.cancelled }
       guard let duration = song.duration, duration > 0 else { throw TransportError.unplayable }
       entries.append(.init(song))
@@ -146,7 +189,7 @@ final class MusicKitTransport {
     guard #available(iOS 18.0, *), inClass,
           let seconds = (args["seconds"] as? NSNumber)?.doubleValue,
           seconds.isFinite, seconds > 0, seconds <= 8,
-          let rows = args["tracks"] as? [[String: String]], !rows.isEmpty,
+          let rows = args["tracks"] as? [[String: Any]], !rows.isEmpty,
           player.state.playbackStatus == .playing,
           let current = player.queue.currentEntry else { return false }
     let ticket = generation
@@ -276,7 +319,8 @@ final class MusicKitTransport {
     do {
       switch method {
       case "available":
-        reply(await available(args["id"] as? String ?? ""))
+        _ = try await resolver.song(LibraryRecording(args), checking: true)
+        reply(true)
         return
       case "loadQueue": try await load(args)
       case "disableRepeat": disableRepeat()

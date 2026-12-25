@@ -13,7 +13,12 @@ import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'music_tile.dart';
 
 class SongPicker extends ConsumerStatefulWidget {
-  const SongPicker({super.key, this.single = false});
+  const SongPicker({
+    super.key,
+    this.single = false,
+    this.section = PlaylistKind.workout,
+  });
+  final PlaylistKind section;
   final bool single;
   @override
   ConsumerState<SongPicker> createState() => _PickerState();
@@ -348,18 +353,19 @@ class _PickerState extends ConsumerState<SongPicker>
     );
   }
 
-  Widget song(Entry entry) => MusicTile(
-    key: ValueKey(entry.song.id),
-    entry: entry,
-    device: demo || !ref.read(preferencesProvider).get(Pref.artwork)
-        ? null
-        : music.device,
-    selected: selected.containsKey(keyOf(entry)),
-    single: widget.single,
-    onTap: () => toggle(entry),
-  );
+  Widget browser(Color accent) {
+    final order = {for (final (i, key) in selected.keys.indexed) key: i + 1};
+    final artwork = ref.read(preferencesProvider).get(Pref.artwork);
+    Widget song(Entry entry) => MusicTile(
+      key: ValueKey(entry.song.id),
+      entry: entry,
+      device: demo || !artwork ? null : music.device,
+      order: order[keyOf(entry)],
+      accent: accent,
+      single: widget.single,
+      onTap: () => toggle(entry),
+    );
 
-  Widget browser() {
     final allSelected =
         nextOffset == null &&
         tracks.isNotEmpty &&
@@ -514,62 +520,104 @@ class _PickerState extends ConsumerState<SongPicker>
 
   @override
   Widget build(BuildContext context) {
+    final accent = sectionColor(widget.section, ref.watch(preferencesProvider));
     final name = demo
         ? 'Demo tracks'
         : connected
         ? music.displayName
         : 'Add songs';
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.single ? 'Replace track' : name),
-        actions: [
-          if (music.supported && (demo || connected))
-            TextButton(
-              onPressed: switchSource,
-              child: Text(demo ? 'Library' : 'Demo'),
-            ),
-        ],
-      ),
-      bottomNavigationBar: MotionReveal(
-        open: selected.isNotEmpty,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
+    return PopScope(
+      canPop: playlist == null && selected.isEmpty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (playlist != null) {
+          navigate(lists: true);
+          return;
+        }
+        final discard = await confirm(
+          context,
+          'Discard selection?',
+          'The selected songs will not be added to ${widget.section.title}.',
+          'Discard',
+          destructive: true,
+        );
+        if (discard && context.mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Text(
-                    durationToMMSS(Ride.totalTime(selected.values)),
-                    style: digits.copyWith(
-                      color: aqua,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => setState(selected.clear),
-                  child: const Text('Clear'),
-                ),
-                FilledButton(
-                  onPressed: () =>
-                      Navigator.pop(context, selected.values.toList()),
-                  child: MotionSwap(
-                    selected.length,
-                    child: Text('Add (${selected.length})'),
+                Text(widget.single ? 'Replace track' : name),
+                Text(
+                  widget.section.title,
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
             ),
           ),
+          actions: [
+            if (music.supported && (demo || connected))
+              TextButton(
+                onPressed: switchSource,
+                child: Text(demo ? 'Library' : 'Demo'),
+              ),
+          ],
         ),
-      ),
-      body: PageBody(
-        width: 620,
-        child: MotionSwap(
-          demo || connected,
-          panel: true,
-          child: demo || connected ? browser() : connection(),
+        bottomNavigationBar: MotionReveal(
+          open: selected.isNotEmpty,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      durationToMMSS(Ride.totalTime(selected.values)),
+                      style: digits.copyWith(
+                        color: accent,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(selected.clear),
+                    child: const Text('Clear'),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: ink,
+                    ),
+                    onPressed: () =>
+                        Navigator.pop(context, selected.values.toList()),
+                    child: MotionSwap(
+                      selected.length,
+                      child: Text('Add (${selected.length})'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        body: PageBody(
+          width: 620,
+          child: MotionSwap(
+            demo || connected,
+            panel: true,
+            child: demo || connected ? browser(accent) : connection(),
+          ),
         ),
       ),
     );

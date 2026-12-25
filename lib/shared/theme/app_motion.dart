@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 /// Short responses for controls, more time for content that moves other rows.
 /// These durations never gate an action, a playback command, or the cue clock.
 abstract final class AppMotion {
-  static const control = Duration(milliseconds: 220);
-  static const expand = Duration(milliseconds: 380);
-  static const section = Duration(milliseconds: 420);
-  static const ease = Cubic(.3, .05, .2, 1);
+  static const control = Duration(milliseconds: 280);
+  static const expand = Duration(milliseconds: 560);
+  static const section = Duration(milliseconds: 620);
+  static const advance = Duration(milliseconds: 740);
+  static const ease = Cubic(.4, .05, .35, 1);
 
   static Duration duration(BuildContext context, Duration normal) =>
       MediaQuery.disableAnimationsOf(context) ? Duration.zero : normal;
@@ -15,7 +16,7 @@ abstract final class AppMotion {
       MediaQuery.disableAnimationsOf(context)
       ? AnimationStyle.noAnimation
       : const AnimationStyle(
-          duration: Duration(milliseconds: 320),
+          duration: Duration(milliseconds: 400),
           curve: Curves.easeInOut,
           reverseCurve: Curves.easeInOut,
         );
@@ -24,15 +25,15 @@ abstract final class AppMotion {
       MediaQuery.disableAnimationsOf(context)
       ? AnimationStyle.noAnimation
       : const AnimationStyle(
-          duration: Duration(milliseconds: 340),
-          reverseDuration: Duration(milliseconds: 290),
+          duration: Duration(milliseconds: 450),
+          reverseDuration: Duration(milliseconds: 390),
         );
 
   static AnimationStyle dialog(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context)
       ? AnimationStyle.noAnimation
       : const AnimationStyle(
-          duration: Duration(milliseconds: 260),
+          duration: Duration(milliseconds: 340),
           curve: Curves.easeOut,
           reverseCurve: Curves.easeInOut,
         );

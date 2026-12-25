@@ -1,6 +1,6 @@
 import 'widget_helpers.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:cycle_coach/features/class_player/presentation/cue_display.dart';
+import 'package:cycle_coach/features/class_player/presentation/queue_browser.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSearchTextField;
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
@@ -13,6 +13,7 @@ import 'package:cycle_coach/main_preview.dart';
 import 'package:cycle_coach/preview/preview_library.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
 import 'package:cycle_coach/shared/services/local_storage_service.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'fixtures.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
 
@@ -166,6 +167,30 @@ void main() {
     expect(after.first.entries.first.cues, before.first.entries.first.cues);
     expect(find.text('Ride 1'), findsOneWidget);
   });
+  for (final colors in [true, false]) {
+    testWidgets('Add Song matches each section heading with colors $colors', (
+      t,
+    ) async {
+      await launch(t, empty: true, prefs: '{"colors":$colors}');
+      await tap(t, 'Create Class');
+      final labels = find.text('Add Song');
+      expect(labels, findsNWidgets(PlaylistKind.values.length));
+      for (final kind in PlaylistKind.values) {
+        final heading = t.widget<Text>(find.text(kind.title));
+        final button = find
+            .ancestor(
+              of: labels.at(kind.index),
+              matching: find.byType(Material),
+            )
+            .first;
+        expect(
+          t.widget<Material>(button).color,
+          heading.style!.color,
+          reason: kind.title,
+        );
+      }
+    });
+  }
   testWidgets('section title clear of switch and actions, cue controls fit', (
     t,
   ) async {
@@ -364,8 +389,105 @@ void main() {
       expect(find.text('Add (2)'), findsOneWidget);
       await tap(t, 'Deselect all');
       expect(find.text('Add (2)'), findsNothing);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('My playlist'), findsOneWidget);
+      expect(find.text('Select all'), findsNothing);
     },
   );
+  testWidgets(
+    'opening another saved class keeps the active session first on Home',
+    (t) async {
+      final music = await launch(t);
+      music.seconds = 12;
+      await tap(t, 'Classes');
+      final active = find.text('Play').last;
+      await t.ensureVisible(active);
+      await t.tap(active);
+      await t.pumpAndSettle();
+      await tap(t, 'Play');
+      await t.tap(find.byType(BackButton).first);
+      await t.pumpAndSettle();
+      expect(find.byTooltip('Class options'), findsOneWidget);
+      expect(find.text('Back to Live'), findsOneWidget);
+      await t.tap(find.byType(BackButton).first);
+      await t.pumpAndSettle();
+      expect(find.text('Current class'), findsOneWidget);
+      expect(find.textContaining('Track 1 of 3'), findsOneWidget);
+      expect(find.text('Ride 2'), findsWidgets);
+      expect(find.text('Ride 1'), findsNothing);
+      expect(find.text('Ready to ride?'), findsNothing);
+      expect(find.text('Back to Live'), findsOneWidget);
+      final calls = [...music.calls];
+      await tap(t, 'Back to Live');
+      expect(music.playing, isTrue);
+      expect(music.calls, calls);
+      await tap(t, 'Pause');
+    },
+  );
+
+  testWidgets(
+    'picker shows destination and renumbers selections in tap order',
+    (t) async {
+      await launch(t, empty: true);
+      await tap(t, 'Create Class');
+      await tap(t, 'Add Song');
+      await tap(t, 'Use silent demo tracks');
+      expect(find.text('Pre-Workout'), findsOneWidget);
+      await tap(t, 'Cadence push');
+      await tap(t, 'Rolling hills');
+      await tap(t, 'Warm-up');
+      expect(
+        t.getCenter(find.text('1')).dy,
+        closeTo(t.getCenter(find.text('Cadence push')).dy, 16),
+      );
+      expect(
+        t.getCenter(find.text('3')).dy,
+        closeTo(t.getCenter(find.text('Warm-up')).dy, 16),
+      );
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Discard selection?'), findsOneWidget);
+      await tap(t, 'Cancel');
+      expect(find.text('Add (3)'), findsOneWidget);
+      await tap(t, 'Cadence push');
+      expect(find.text('3'), findsNothing);
+      expect(
+        t.getCenter(find.text('1')).dy,
+        closeTo(t.getCenter(find.text('Rolling hills')).dy, 16),
+      );
+      await tap(t, 'Add (2)');
+      expect(find.textContaining('1. Rolling hills'), findsOneWidget);
+      expect(find.textContaining('2. Warm-up'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'track options name the song and cancelling removal keeps its cue',
+    (t) async {
+      await launch(t);
+      await tap(t, 'Classes');
+      await tap(t, 'Edit');
+      await t.tap(find.byTooltip('Track options').first);
+      await t.pumpAndSettle();
+      expect(find.text('Track A1'), findsOneWidget);
+      await tap(t, 'Remove');
+      expect(find.text('Remove song?'), findsOneWidget);
+      await tap(t, 'Cancel');
+      await t.tap(find.byTooltip('Edit cues').first);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Delete cue'));
+      await t.pumpAndSettle();
+      expect(find.text('Delete cue?'), findsOneWidget);
+      await tap(t, 'Cancel');
+      expect(find.text('Climb'), findsOneWidget);
+      await t.tap(find.byTooltip('Delete cue'));
+      await t.pumpAndSettle();
+      await tap(t, 'Delete');
+      expect(find.text('Climb'), findsNothing);
+    },
+  );
+
   testWidgets('copy pastes once with independent cues', (t) async {
     await launch(t);
     await tap(t, 'Classes');
@@ -437,8 +559,12 @@ void main() {
       music.seconds = 8;
       await tap(t, 'Open player');
       await tap(t, 'Play');
+      final stop = find.byIcon(Icons.stop_circle_rounded);
+      Color? stopColor() => IconTheme.of(t.element(stop)).color;
+      expect(stopColor(), const Color(0xffff5c5c));
       await t.tap(find.byTooltip('Lock controls'));
       await t.pumpAndSettle();
+      expect(stopColor(), const Color(0x73ff5c5c));
       await t.tap(find.byTooltip('End class'));
       await t.pumpAndSettle();
       expect(find.text('End class?'), findsNothing);
@@ -501,6 +627,45 @@ void main() {
     expect(find.text('Animate cue changes'), findsOneWidget);
   });
 
+  testWidgets('opening the last settings group reveals it on compact screens', (
+    t,
+  ) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Cycle Coach',
+      packageName: 'cycle_coach',
+      version: '0.5.0',
+      buildNumber: '124',
+      buildSignature: '',
+    );
+    await launch(
+      t,
+      size: const Size(375, 667),
+      rides: [
+        Ride(
+          id: 'class-a',
+          name: 'Intervals',
+          createdAt: DateTime(2025),
+          updatedAt: DateTime(2025),
+          sections: {
+            PlaylistKind.workout: [track('a')],
+          },
+        ),
+      ],
+    );
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    await tap(t, 'About Cycle Coach');
+    expect(find.text('Troubleshooting').hitTestable(), findsOneWidget);
+    await tap(t, 'Troubleshooting');
+    expect(find.text('Teaching live').hitTestable(), findsOneWidget);
+    await tap(t, 'Library & data');
+    expect(
+      find.text('1 class  ·  1 song  ·  1 cue').hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('Back up or restore').hitTestable(), findsOneWidget);
+  });
+
   testWidgets(
     'settings groups expand independently and keep backup reachable',
     (t) async {
@@ -534,6 +699,43 @@ void main() {
       expect(find.text('Troubleshooting'), findsNothing);
     },
   );
+
+  for (final (section, title, pref, large, extraLarge) in [
+    (
+      'Display & accessibility',
+      'Player text size',
+      Pref.playerSize,
+      1.12,
+      1.25,
+    ),
+    ('Coaching cues', 'Cue text size', Pref.cueSize, 1.2, 1.4),
+  ]) {
+    testWidgets('$title distinguishes Large from Extra large', (t) async {
+      await launch(t, prefs: '{"${pref.key}":$large}');
+      await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      await tap(t, section);
+      await tap(t, title);
+      final choices = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ListTile),
+      );
+      final tiles = t.widgetList<ListTile>(choices);
+      expect(tiles.map((tile) => (tile.title as Text).data), [
+        'Small',
+        'Medium',
+        'Large',
+        'Extra large',
+      ]);
+      expect(tiles.elementAt(2).selected, isTrue);
+      await tap(t, 'Extra large');
+      expect(find.text('Extra large'), findsOneWidget);
+      final store = PreferenceStore();
+      addTearDown(store.dispose);
+      await store.ready;
+      expect(store.current.get(pref), extraLarge);
+    });
+  }
 
   testWidgets('display settings can be changed without interrupting a class', (
     t,
@@ -607,11 +809,10 @@ void main() {
         final card = find
             .ancestor(
               of: find.text('NEXT CUE'),
-              matching: find.byType(AnimatedContainer),
+              matching: find.byType(Container),
             )
             .first;
-        return (t.widget<AnimatedContainer>(card).decoration! as BoxDecoration)
-            .color;
+        return (t.widget<Container>(card).decoration! as BoxDecoration).color;
       }
 
       final normal = color();
@@ -628,13 +829,20 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await t.pumpAndSettle();
       expect(find.text('NEXT TRACK'), findsOneWidget);
+      expect(find.text('Track B1'), findsOneWidget);
+      final nextSong = find.ancestor(
+        of: find.text('NEXT TRACK'),
+        matching: find.byType(TimelineTrack),
+      );
       expect(
-        find.descendant(
-          of: find.byType(CueDisplay),
-          matching: find.text('Track B1'),
-        ),
+        find.descendant(of: nextSong, matching: find.text('Track B1')),
         findsOneWidget,
       );
+      await tap(t, 'NEXT TRACK');
+      expect(find.text('Play this track'), findsOneWidget);
+      expect(music.current, 'A1');
+      await tap(t, 'Track B1');
+      expect(find.text('Play this track'), findsNothing);
       expect(find.text('NEXT CUE'), findsNothing);
       await tap(t, 'Pause');
     },

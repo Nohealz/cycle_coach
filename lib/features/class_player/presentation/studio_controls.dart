@@ -253,13 +253,12 @@ class StudioFooter extends StatelessWidget {
             builder: (_, _) => Transport(p, key: ValueKey(p.index)),
           ),
         ),
-        MotionSize(alignment: Alignment.topCenter, child: startButton()),
+        MotionReveal(open: p.showWorkoutStart, child: startButton()),
       ],
     );
   }
 
   Widget startButton() {
-    if (!p.showWorkoutStart) return const SizedBox.shrink();
     final color = sectionColor(PlaylistKind.workout, p.preferences);
     final fade = p.preferences.get(Pref.fade);
     return Padding(

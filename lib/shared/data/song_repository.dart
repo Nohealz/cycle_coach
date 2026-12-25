@@ -72,7 +72,7 @@ Future<Map<String, String>> checkTracks(
       if (cancelled?.call() == true) break;
       if (!await music.available(e)) {
         problems[e.song.id] = music.source == 'apple-ios'
-            ? 'No playable library match. Check Music or replace the song.'
+            ? 'Couldn’t verify this song. Tap Check class to retry.'
             : 'No longer in this library';
       }
     } on LibraryIssue catch (error) {

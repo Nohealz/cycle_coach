@@ -35,6 +35,7 @@ Color sectionColor(PlaylistKind kind, Preferences prefs) {
 const lime = Color(0xffd6fc78);
 const aqua = Color(0xff88e8d6);
 const ink = Color(0xff101415);
+const stopRed = Color(0xffff5c5c);
 const panel = Color(0xff1b2123);
 const muted = Color(0xffacbabc);
 const line = Color(0xff333e40);
@@ -146,8 +147,9 @@ Future<bool> confirm(
   BuildContext context,
   String title,
   String body,
-  String action,
-) async =>
+  String action, {
+  bool destructive = false,
+}) async =>
     await showDialog<bool>(
       animationStyle: AppMotion.dialog(context),
       context: context,
@@ -160,6 +162,12 @@ Future<bool> confirm(
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: destructive
+                ? FilledButton.styleFrom(
+                    backgroundColor: stopRed,
+                    foregroundColor: ink,
+                  )
+                : null,
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(action),
           ),

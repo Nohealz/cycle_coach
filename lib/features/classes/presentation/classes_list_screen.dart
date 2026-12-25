@@ -78,57 +78,71 @@ class ClassesListScreen extends ConsumerWidget {
                       Row(
                         children: [
                           Expanded(child: Text(r.name, style: heading)),
-                          PopupMenuButton<String>(
-                            popUpAnimationStyle: AppMotion.menu(context),
-                            tooltip: 'Class options',
-                            onSelected: (action) async {
-                              try {
-                                if (action == 'share') {
-                                  await shareClass(context, ref, r);
-                                } else if (action == 'duplicate') {
-                                  await repo.save(
-                                    r.duplicate('${r.name} (copy)'),
-                                  );
-                                } else if (live) {
-                                  notice(
-                                    context,
-                                    'End the live class before deleting it.',
-                                  );
-                                } else if (await confirm(
+                          if (!live)
+                            PopupMenuButton<String>(
+                              popUpAnimationStyle: AppMotion.menu(context),
+                              tooltip: 'Class options',
+                              onSelected: (action) async {
+                                try {
+                                  if (action == 'share') {
+                                    await shareClass(context, ref, r);
+                                  } else if (action == 'duplicate') {
+                                    await repo.save(
+                                      r.duplicate('${r.name} (copy)'),
+                                    );
+                                  } else if (ref.read(sessionProvider)?.id ==
+                                      r.id) {
+                                    notice(
                                       context,
-                                      'Delete class?',
-                                      'Remove “${r.name}” and its cues from this device?',
-                                      'Delete',
-                                    ) &&
-                                    context.mounted) {
-                                  await repo.delete(r.id);
+                                      'End the live class before deleting it.',
+                                    );
+                                  } else if (await confirm(
+                                        context,
+                                        'Delete class?',
+                                        'Remove “${r.name}” and its cues from this device?',
+                                        'Delete',
+                                        destructive: true,
+                                      ) &&
+                                      context.mounted) {
+                                    await repo.delete(r.id);
+                                  }
+                                } catch (_) {
+                                  if (context.mounted) {
+                                    notice(
+                                      context,
+                                      'Could not save changes. Please try again.',
+                                    );
+                                  }
                                 }
-                              } catch (_) {
-                                if (context.mounted) {
-                                  notice(
-                                    context,
-                                    'Could not save changes. Please try again.',
-                                  );
-                                }
-                              }
-                            },
-                            itemBuilder: (_) => [
-                              if (ref.read(classFilesProvider).supported)
-                                PopupMenuItem(
-                                  value: 'share',
-                                  enabled: idle,
-                                  child: const Text('Share class'),
+                              },
+                              itemBuilder: (_) => [
+                                if (ref.read(classFilesProvider).supported)
+                                  PopupMenuItem(
+                                    value: 'share',
+                                    enabled: idle,
+                                    child: const _MenuAction(
+                                      Icons.ios_share,
+                                      'Share class',
+                                    ),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'duplicate',
+                                  child: _MenuAction(
+                                    Icons.copy_outlined,
+                                    'Duplicate',
+                                  ),
                                 ),
-                              const PopupMenuItem(
-                                value: 'duplicate',
-                                child: Text('Duplicate'),
-                              ),
-                              const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Delete'),
-                              ),
-                            ],
-                          ),
+                                const PopupMenuDivider(),
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: _MenuAction(
+                                    Icons.delete_outline,
+                                    'Delete',
+                                    destructive: true,
+                                  ),
+                                ),
+                              ],
+                            ),
                         ],
                       ),
                       Text(
@@ -144,37 +158,49 @@ class ClassesListScreen extends ConsumerWidget {
                           ),
                         ),
                       const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      Row(
                         children: [
-                          FilledButton.icon(
-                            icon: const Icon(Icons.play_arrow_rounded),
-                            label: Text(live ? 'Back to Live' : 'Play'),
-                            onPressed: () => context.push(
-                              live ? active!.location : '/class-player?id=$id',
-                              extra: live
-                                  ? null
-                                  : ClassPlayerScreen.checkIntent,
+                          Expanded(
+                            child: FilledButton.icon(
+                              icon: Icon(
+                                live
+                                    ? Icons.graphic_eq_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
+                              label: Text(live ? 'Back to Live' : 'Play'),
+                              onPressed: () => context.push(
+                                live
+                                    ? active!.location
+                                    : '/class-player?id=$id',
+                                extra: live
+                                    ? null
+                                    : ClassPlayerScreen.checkIntent,
+                              ),
                             ),
                           ),
-                          if (!live)
-                            OutlinedButton.icon(
-                              icon: const Icon(Icons.edit_outlined),
-                              label: const Text('Edit'),
-                              onPressed: () =>
-                                  context.push('/create-class?id=$id'),
+                          if (!live) ...[
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                icon: const Icon(Icons.edit_outlined),
+                                label: const Text('Edit'),
+                                onPressed: () =>
+                                    context.push('/create-class?id=$id'),
+                              ),
                             ),
-                          if (!live && !r.entries.every(isDemo))
-                            TextButton.icon(
-                              onPressed: () =>
-                                  context.push('/class-player?id=$id&silent=1'),
-                              icon: const Icon(Icons.volume_off_outlined),
-                              label: const Text('Rehearse silently'),
-                            ),
+                          ],
                         ],
                       ),
+                      if (!live && !r.entries.every(isDemo))
+                        Align(
+                          alignment: Alignment.center,
+                          child: TextButton.icon(
+                            onPressed: () =>
+                                context.push('/class-player?id=$id&silent=1'),
+                            icon: const Icon(Icons.volume_off_outlined),
+                            label: const Text('Rehearse silently'),
+                          ),
+                        ),
                     ],
                   ),
                 );
@@ -183,6 +209,26 @@ class ClassesListScreen extends ConsumerWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+class _MenuAction extends StatelessWidget {
+  const _MenuAction(this.icon, this.text, {this.destructive = false});
+  final IconData icon;
+  final String text;
+  final bool destructive;
+  @override
+  Widget build(BuildContext context) {
+    final color = destructive ? Theme.of(context).colorScheme.error : null;
+    return Row(
+      children: [
+        Icon(icon, color: color, size: 20),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(text, style: TextStyle(color: color)),
+        ),
+      ],
     );
   }
 }

@@ -35,6 +35,13 @@ class LibraryIssue implements Exception {
   const LibraryIssue(this.code);
   final String code;
 
+  bool get isTrackIssue => const {
+    'no_match',
+    'different_recording',
+    'ambiguous',
+    'unplayable',
+  }.contains(code);
+
   String get message => switch (code) {
     'denied' || 'undetermined' =>
       'Allow Media & Apple Music in Settings to use your library.',
@@ -46,8 +53,16 @@ class LibraryIssue implements Exception {
       'Reconnect your library in Settings or use silent rehearsal.',
     'missing' =>
       'This track is missing. Replace it with a song in your library.',
+    'no_match' =>
+      'No matching song on this iPhone. Use Replace track in Edit class.',
+    'different_recording' =>
+      'Only other versions matched. Choose the recording with Replace track.',
+    'ambiguous' =>
+      'Multiple copies match. Choose one with Replace track in Edit class.',
     'unplayable' =>
-      'MusicKit could not identify a playable copy. Check the song in Music or replace it.',
+      'Song found, but playback is unavailable. Try playing it in Music.',
+    'lookup_failed' =>
+      'Couldn’t read the music library. Open Music, then retry Check class.',
     'focus' =>
       'Focus shortcut did not finish. Check Focus in Control Center, then tap Play to continue manually.',
     'prepare_failed' =>

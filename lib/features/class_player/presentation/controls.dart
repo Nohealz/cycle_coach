@@ -160,7 +160,7 @@ class _TransportState extends State<Transport> {
                     : () => p.seek(p.position - const Duration(seconds: 5)),
                 child: const Text('−5s'),
               ),
-              TextButton.icon(
+              FilledButton.tonalIcon(
                 onPressed: disabled ? null : widget.mark,
                 icon: const Icon(Icons.add),
                 label: const Text('Mark cue'),
@@ -445,6 +445,20 @@ class _CueEditorState extends State<CueEditor> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> removeCue(CueCard cue) async {
+    if (!await confirm(
+          context,
+          'Delete cue?',
+          cue.title,
+          'Delete',
+          destructive: true,
+        ) ||
+        !mounted) {
+      return;
+    }
+    p.updateEntry(p.entry.withCues([...p.entry.cues]..remove(cue)));
+  }
+
   Future<void> edit([CueCard? existing]) async {
     final result = await cueForm(context, p.entry, p.position, cue: existing);
     if (result != null && mounted) {
@@ -511,9 +525,8 @@ class _CueEditorState extends State<CueEditor> with WidgetsBindingObserver {
                     ),
                     IconButton(
                       tooltip: 'Delete cue',
-                      onPressed: () => p.updateEntry(
-                        p.entry.withCues([...p.entry.cues]..remove(c)),
-                      ),
+                      onPressed: () => removeCue(c),
+                      color: Theme.of(context).colorScheme.error,
                       icon: const Icon(Icons.delete_outline),
                     ),
                   ],

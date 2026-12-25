@@ -152,23 +152,33 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
     );
   }
 
+  // The picker supplies a MediaPlayer ID. MusicKit can still locate the
+  // recording in the authorized library if that ID no longer resolves.
+  Map<String, Object> _reference(Entry entry) {
+    final song = entry.song;
+    return {
+      'id': trackId(entry) ?? (throw const LibraryIssue('missing')),
+      if (!kIsWeb) ...{
+        'title': song.title,
+        'artist': song.artist,
+        'album': song.album ?? '',
+        'seconds': song.duration.inMilliseconds / 1000,
+      },
+    };
+  }
+
   @override
   Future<bool> available(Entry e) async =>
       supported &&
-      e.song.source == source &&
-      e.song.appleMusicId != null &&
-      await _call('available', {'id': e.song.appleMusicId}) == true;
+      trackId(e) != null &&
+      await _call('available', _reference(e)) == true;
   @override
   bool get supportsQueue => !kIsWeb && supported;
 
-  List<Map<String, String>> _rows(List<Entry> tracks) {
+  List<Map<String, Object>> _rows(List<Entry> tracks) {
     if (!supportsQueue || tracks.isEmpty) throw const LibraryIssue('missing');
     return [
-      for (final e in tracks)
-        {
-          'id': trackId(e) ?? (throw const LibraryIssue('missing')),
-          'occurrence': e.song.id,
-        },
+      for (final e in tracks) {..._reference(e), 'occurrence': e.song.id},
     ];
   }
 

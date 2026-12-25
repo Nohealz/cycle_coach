@@ -16,6 +16,13 @@ class _Library extends FakeMusic {
   _Library(this.rows);
   final List<Entry> rows;
   int searches = 0;
+  final issues = <String, LibraryIssue>{};
+  @override
+  Future<bool> available(Entry e) async {
+    if (issues[e.song.title] case final issue?) throw issue;
+    return super.available(e);
+  }
+
   @override
   Future<MusicPage> browse({
     String query = '',
@@ -164,6 +171,17 @@ void main() {
       }
     },
   );
+
+  test('a song lookup problem leaves only that track unlinked', () async {
+    final original = ride('1');
+    final plans = readPlans(exportPlans([original]));
+    final library = _Library(original.entries.toList());
+    library.issues['Track A1'] = const LibraryIssue('ambiguous');
+    final result = (await matchPlans(plans, library)).single;
+    expect(result.entries.map((e) => e.song.appleMusicId), [null, 'B1', 'C1']);
+    library.issues['Track A1'] = const LibraryIssue('denied');
+    await expectLater(matchPlans(plans, library), throwsA(isA<LibraryIssue>()));
+  });
 
   test(
     'file operations and class playback cannot overlap in either order',

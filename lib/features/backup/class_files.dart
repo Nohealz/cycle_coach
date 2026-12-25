@@ -148,9 +148,13 @@ Future<List<Ride>> matchPlans(
       });
       if (matches.length != 1) continue;
       final candidate = matches.single;
-      if (trackProblem(candidate, music) != null ||
-          !await music.available(candidate)) {
-        continue;
+      if (trackProblem(candidate, music) != null) continue;
+      try {
+        if (!await music.available(candidate)) continue;
+      } on LibraryIssue catch (issue) {
+        // Leave this song unlinked, but still import the other matches.
+        if (issue.isTrackIssue) continue;
+        rethrow;
       }
       results[s.id] = Entry(candidate.song.copyWith(id: s.id), e.cues, e.theme);
     }

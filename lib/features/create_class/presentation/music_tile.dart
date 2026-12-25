@@ -47,13 +47,16 @@ class MusicTile extends StatefulWidget {
     super.key,
     required this.entry,
     required this.device,
-    required this.selected,
+    required this.order,
+    required this.accent,
     required this.single,
     required this.onTap,
   });
   final Entry entry;
   final DeviceLibrary? device;
-  final bool selected, single;
+  final int? order;
+  final Color accent;
+  final bool single;
   final VoidCallback onTap;
   @override
   State<MusicTile> createState() => _MusicTileState();
@@ -65,7 +68,8 @@ class _MusicTileState extends State<MusicTile> {
     final s = widget.entry.song;
     return Semantics(
       button: true,
-      selected: widget.selected,
+      selected: widget.order != null,
+      value: widget.order == null ? null : 'Selection ${widget.order}',
       child: InkWell(
         onTap: widget.onTap,
         borderRadius: BorderRadius.circular(10),
@@ -88,7 +92,9 @@ class _MusicTileState extends State<MusicTile> {
                       style: DefaultTextStyle.of(context).style.copyWith(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
-                        color: widget.selected ? lime : Colors.white,
+                        color: widget.order != null
+                            ? widget.accent
+                            : Colors.white,
                       ),
                       child: Text(
                         s.title,
@@ -112,15 +118,35 @@ class _MusicTileState extends State<MusicTile> {
               ),
               const SizedBox(width: 10),
               MotionSwap(
-                widget.selected,
-                child: Icon(
-                  widget.single
-                      ? Icons.chevron_right
-                      : widget.selected
-                      ? Icons.check_circle
-                      : Icons.add_circle_outline,
-                  color: widget.selected ? lime : aqua,
-                ),
+                widget.order,
+                child: widget.order == null
+                    ? Icon(
+                        widget.single
+                            ? Icons.chevron_right
+                            : Icons.add_circle_outline,
+                        color: widget.accent,
+                      )
+                    : ExcludeSemantics(
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: widget.accent,
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '${widget.order}',
+                              style: digits.copyWith(
+                                color: ink,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
               ),
             ],
           ),

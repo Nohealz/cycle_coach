@@ -4,6 +4,7 @@ import 'class_focus_settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
+import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/features/classes/data/class_repo.dart';
@@ -14,11 +15,13 @@ import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
 
 final _versionProvider = FutureProvider<String>((ref) async {
-  final info = await PackageInfo.fromPlatform();
+  final info = await PackageInfo.fromPlatform().timeout(
+    const Duration(seconds: 5),
+  );
   if (info.version.isEmpty) return 'Version unavailable';
   final build = info.buildNumber.isEmpty ? '' : ' (${info.buildNumber})';
   return 'Version ${info.version}$build';
-});
+}, retry: (_, _) => null);
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -193,13 +196,45 @@ class _SettingsState extends ConsumerState<SettingsScreen>
       : v == 1
       ? '1 second'
       : '$v seconds';
-  String size(double v) => v == 1
-      ? 'Medium'
-      : v < 1
-      ? 'Small'
-      : v > 1.3
-      ? 'Extra large'
-      : 'Large';
+
+  Widget textSize(Setting<double> pref, String title) {
+    // Player and cue text use different scales for the same four sizes.
+    const labels = ['Small', 'Medium', 'Large', 'Extra large'];
+    return options(
+      pref,
+      title,
+      (value) => labels[pref.choices!.indexOf(value)],
+    );
+  }
+
+  // Let the tile finish growing so the scroll range includes its new content.
+  // A second tap or a user scroll takes precedence over automatic movement.
+  int _expansion = 0;
+
+  Future<void> _showPanel(BuildContext panel, bool open) async {
+    final ticket = ++_expansion;
+    if (!open) return;
+    final position = Scrollable.of(panel).position;
+    final before = position.pixels;
+    final duration = AppMotion.duration(panel, AppMotion.control);
+    await Future<void>.delayed(AppMotion.duration(panel, AppMotion.expand));
+    await WidgetsBinding.instance.endOfFrame;
+    if (!panel.mounted ||
+        ticket != _expansion ||
+        position.pixels != before ||
+        position.isScrollingNotifier.value) {
+      return;
+    }
+    final tall = panel.size!.height > position.viewportDimension;
+    await Scrollable.ensureVisible(
+      panel,
+      alignmentPolicy: tall
+          ? ScrollPositionAlignmentPolicy.explicit
+          : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   Widget group(
     String title,
@@ -212,17 +247,27 @@ class _SettingsState extends ConsumerState<SettingsScreen>
       color: panel,
       borderRadius: BorderRadius.circular(18),
       clipBehavior: Clip.antiAlias,
-      child: ExpansionTile(
-        key: PageStorageKey(title),
-        shape: const Border(),
-        collapsedShape: const Border(),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-        leading: Icon(icon, color: lime, size: 22),
-        title: Text(title, style: heading.copyWith(fontSize: 17)),
-        subtitle: MediaQuery.sizeOf(context).height < 600
-            ? null
-            : Text(summary, style: const TextStyle(fontSize: 13, color: muted)),
-        children: [const Divider(height: 1), ...items],
+      child: Builder(
+        builder: (panel) => ExpansionTile(
+          key: PageStorageKey(title),
+          expansionAnimationStyle: AnimationStyle(
+            duration: AppMotion.duration(panel, AppMotion.expand),
+            curve: AppMotion.ease,
+          ),
+          onExpansionChanged: (open) => _showPanel(panel, open),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+          leading: Icon(icon, color: lime, size: 22),
+          title: Text(title, style: heading.copyWith(fontSize: 17)),
+          subtitle: MediaQuery.sizeOf(context).height < 600
+              ? null
+              : Text(
+                  summary,
+                  style: const TextStyle(fontSize: 13, color: muted),
+                ),
+          children: [const Divider(height: 1), ...items],
+        ),
       ),
     ),
   );
@@ -237,13 +282,14 @@ class _SettingsState extends ConsumerState<SettingsScreen>
     }
     final title = samples ? 'Remove sample classes?' : 'Delete all class data?';
     final help = samples
-        ? 'Remove ${targets.length} sample class(es) from this device?'
-        : 'This permanently removes all ${targets.length} classes, tracks, cues and recovery history from this device. Export a backup first. Your Music library is unaffected.';
+        ? 'Remove ${targets.length == 1 ? 'the sample class' : '${targets.length} sample classes'} from this device?'
+        : 'This permanently removes all classes, tracks, cues and recovery history from this device. Export a backup first. Your Music library is unaffected.';
     if (!await confirm(
           context,
           title,
           help,
           samples ? 'Remove' : 'Delete all',
+          destructive: true,
         ) ||
         !mounted) {
       return;
@@ -254,6 +300,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
               'Permanently erase classes?',
               'This cannot be undone.',
               'Erase classes',
+              destructive: true,
             ) ||
             !mounted)) {
       return;
@@ -360,21 +407,30 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                 ),
                 toggle(
                   Pref.startWorkout,
-                  'Pre-workout to workout',
-                  help: 'Start the next section automatically.',
+                  'Start workout automatically',
+                  help: !s.get(Pref.advance)
+                      ? 'Turn on automatic track advance first.'
+                      : s.get(Pref.startWorkout)
+                      ? 'Start the workout after the last pre-workout song.'
+                      : 'Use Start Workout to begin when ready.',
                   enabled: s.get(Pref.advance),
                 ),
                 toggle(
                   Pref.loopPre,
                   'Repeat pre-workout',
-                  help:
-                      'Loop until you tap Start Workout. Automatic section changes take priority.',
+                  help: !s.get(Pref.advance)
+                      ? 'Turn on automatic track advance first.'
+                      : s.get(Pref.startWorkout)
+                      ? 'Turn off Start workout automatically to repeat.'
+                      : 'Loop until you tap Start Workout.',
                   enabled: s.get(Pref.advance) && !s.get(Pref.startWorkout),
                 ),
                 toggle(
                   Pref.startPost,
-                  'Workout to post-workout',
-                  help: 'Start cooldown automatically.',
+                  'Start cooldown automatically',
+                  help: !s.get(Pref.advance)
+                      ? 'Turn on automatic track advance first.'
+                      : 'Play post-workout music after the workout.',
                   enabled: s.get(Pref.advance),
                 ),
                 options(Pref.fade, 'Start Workout fade', seconds),
@@ -424,8 +480,12 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                 if (s.get(Pref.pulse))
                   options(Pref.pulseAt, 'Pulse begins', seconds),
                 toggle(Pref.animate, 'Animate cue changes'),
-                toggle(Pref.nextTrack, 'Show next track details'),
-                options(Pref.cueSize, 'Cue text size', size),
+                toggle(
+                  Pref.nextTrack,
+                  'Highlight next track',
+                  help: 'Show a countdown on the next song after the last cue.',
+                ),
+                textSize(Pref.cueSize, 'Cue text size'),
                 toggle(
                   Pref.countUp,
                   'Count up between cues',
@@ -453,7 +513,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                       'Dim every screen in Cycle Coach without changing your phone’s brightness.',
                 ),
                 toggle(Pref.colors, 'Section colors'),
-                options(Pref.playerSize, 'Player text size', size),
+                textSize(Pref.playerSize, 'Player text size'),
                 toggle(Pref.contrast, 'High contrast'),
                 toggle(
                   Pref.reduce,
@@ -474,7 +534,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                   title: Text(
                     library.hasError
                         ? 'Library unavailable'
-                        : '${rides.length} classes  ·  ${tracks.length} songs  ·  ${tracks.fold<int>(0, (n, e) => n + e.cues.length)} cues',
+                        : '${classCount(rides.length)}  ·  ${songCount(tracks.length)}  ·  ${cueCount(tracks.fold<int>(0, (n, e) => n + e.cues.length))}',
                   ),
                 ),
                 ListTile(
@@ -502,18 +562,18 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                           'Reset preferences?',
                           'Your classes and library connection stay unchanged.',
                           'Reset',
+                          destructive: true,
                         ) &&
                         mounted) {
                       await save(store.reset);
                     }
                   },
                 ),
-                ListTile(
-                  title: const Text('Remove sample classes'),
-                  onTap: rides.any(isSampleRide)
-                      ? () => remove(rides, true)
-                      : null,
-                ),
+                if (rides.any(isSampleRide))
+                  ListTile(
+                    title: const Text('Remove sample classes'),
+                    onTap: idle ? () => remove(rides, true) : null,
+                  ),
                 ListTile(
                   title: Text(
                     'Delete all class data',
@@ -521,6 +581,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
+                  enabled: idle && library.hasValue,
                   onTap: !idle || !library.hasValue
                       ? null
                       : () => remove(rides, false),
@@ -548,29 +609,36 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                     'Plan and teach cycling classes with timed cues. Your classes are stored on this device.',
                   ),
                 ),
-                const ExpansionTile(
-                  key: PageStorageKey('Troubleshooting'),
-                  title: Text('Troubleshooting'),
-                  children: [
-                    ListTile(
-                      title: Text('Missing music'),
-                      subtitle: Text(
-                        'Check library access, open the song in Music and refresh the library. Replace a missing track from its menu.',
-                      ),
+                Builder(
+                  builder: (panel) => ExpansionTile(
+                    key: const PageStorageKey('Troubleshooting'),
+                    title: const Text('Troubleshooting'),
+                    onExpansionChanged: (open) => _showPanel(panel, open),
+                    expansionAnimationStyle: AnimationStyle(
+                      duration: AppMotion.duration(panel, AppMotion.expand),
+                      curve: AppMotion.ease,
                     ),
-                    ListTile(
-                      title: Text('No sound'),
-                      subtitle: Text(
-                        'Check your output route, check for silent rehearsal and try a downloaded song.',
+                    children: const [
+                      ListTile(
+                        title: Text('Missing music'),
+                        subtitle: Text(
+                          'Check library access, open the song in Music and refresh the library. Replace a missing track from its menu.',
+                        ),
                       ),
-                    ),
-                    ListTile(
-                      title: Text('Teaching live'),
-                      subtitle: Text(
-                        'Tap a section to browse. Back to Live follows the current cue. Unlock the controls before starting a new section or ending a ride.',
+                      ListTile(
+                        title: Text('No sound'),
+                        subtitle: Text(
+                          'Check your output route, check for silent rehearsal and try a downloaded song.',
+                        ),
                       ),
-                    ),
-                  ],
+                      ListTile(
+                        title: Text('Teaching live'),
+                        subtitle: Text(
+                          'Tap a section to browse. Back to Live follows the current cue. Unlock the controls before starting a new section or ending a ride.',
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

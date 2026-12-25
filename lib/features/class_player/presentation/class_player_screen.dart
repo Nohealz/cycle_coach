@@ -242,6 +242,7 @@ class _StudioState extends ConsumerState<_Studio> {
               index: p.index,
               position: p.position,
               cards: cardsKey.currentContext?.size,
+              highlighted: LiveTimeline.highlightedTrack(p),
             )
           : null;
     });
@@ -302,6 +303,7 @@ class _StudioState extends ConsumerState<_Studio> {
           'End class?',
           'This will stop playback. Your saved class and cues will stay on this device.',
           'End class',
+          destructive: true,
         )) {
       return;
     }
@@ -433,6 +435,7 @@ class _StudioState extends ConsumerState<_Studio> {
             'Delete cue?',
             existing!.title,
             'Delete',
+            destructive: true,
           )) {
             return null;
           }
@@ -495,7 +498,7 @@ class _StudioState extends ConsumerState<_Studio> {
       theme: canEdit ? editTheme : null,
     );
     return AnimatedTheme(
-      duration: motion ? const Duration(milliseconds: 380) : Duration.zero,
+      duration: motion ? AppMotion.section : Duration.zero,
       data: base.copyWith(
         colorScheme: base.colorScheme.copyWith(primary: accent),
       ),
@@ -537,7 +540,9 @@ class _StudioState extends ConsumerState<_Studio> {
             IconButton(
               tooltip: 'End class',
               onPressed: p.busy || p.locked || writing ? null : end,
-              icon: const Icon(Icons.stop_circle_outlined),
+              color: stopRed,
+              disabledColor: stopRed.withAlpha(115),
+              icon: const Icon(Icons.stop_circle_rounded, size: 26),
             ),
           ],
         ),

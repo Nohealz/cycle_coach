@@ -1,3 +1,5 @@
+String classCount(int count) => count == 1 ? '1 class' : '$count classes';
+String songCount(int count) => count == 1 ? '1 song' : '$count songs';
 String trackCount(int count) => count == 1 ? '1 track' : '$count tracks';
 String cueCount(int count) => count == 1 ? '1 cue' : '$count cues';
 

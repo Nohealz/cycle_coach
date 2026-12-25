@@ -161,6 +161,8 @@ class _BackupState extends ConsumerState<BackupScreen> {
                       ),
                   const Divider(height: 32),
                   ExpansionTile(
+                    shape: const Border(),
+                    collapsedShape: const Border(),
                     tilePadding: EdgeInsets.zero,
                     title: const Text('Text backups'),
                     initiallyExpanded: !files.supported,
@@ -182,6 +184,7 @@ class _BackupState extends ConsumerState<BackupScreen> {
                                 }
                               }),
                       ),
+                      const SizedBox(height: 12),
                       TextField(
                         controller: input,
                         maxLines: 4,
@@ -190,10 +193,15 @@ class _BackupState extends ConsumerState<BackupScreen> {
                           hintText: 'Paste your backup text here',
                         ),
                       ),
-                      FilledButton(
-                        onPressed: busy
-                            ? null
-                            : () => openFile(() async => input.text),
+                      const SizedBox(height: 12),
+                      ValueListenableBuilder(
+                        valueListenable: input,
+                        builder: (_, value, child) => FilledButton(
+                          onPressed: busy || value.text.trim().isEmpty
+                              ? null
+                              : () => openFile(() async => input.text),
+                          child: child,
+                        ),
                         child: const Text('Review backup'),
                       ),
                     ],

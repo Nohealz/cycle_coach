@@ -1,3 +1,4 @@
+import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'package:cycle_coach/shared/music/connectors/apple_music_connector.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/services/apple_music_auth_service.dart';
@@ -21,6 +22,7 @@ void main() {
     'album': 'Day One',
     'seconds': 205.8,
   };
+  final reference = {...row, 'seconds': 206.0};
   late AppleMusicConnector music;
   final methods = <String>[];
   setUp(() {
@@ -139,6 +141,66 @@ void main() {
   });
 
   test(
+    'class check uses the original song, preserves the reason and retries',
+    () async {
+      const saved = {
+        'id': id,
+        'title': 'good 4 u',
+        'artist': 'Olivia Rodrigo',
+        'album': 'SOUR',
+        'seconds': 178.0,
+      };
+      String? issue;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        switch (call.method) {
+          case 'status':
+            return 'authorized';
+          case 'pick':
+            return {
+              'tracks': [saved],
+              'skipped': 0,
+            };
+          case 'available':
+            expect(call.arguments, saved);
+            if (issue != null) throw PlatformException(code: issue);
+            return true;
+          case 'loadQueue':
+            expect(
+              call.arguments['tracks'].single,
+              containsPair('title', 'good 4 u'),
+            );
+            return null;
+          default:
+            fail('Unexpected call ${call.method}');
+        }
+      });
+      final song = (await music.pick(
+        single: true,
+      ))!.tracks.single.withTheme('Sprints');
+      Future<Map<String, String>> check() =>
+          checkTracks([song], music, requestAccess: false);
+      for (final problem in {
+        'no_match': 'No matching song',
+        'different_recording': 'other versions',
+        'ambiguous': 'Multiple copies',
+        'unplayable': 'Song found',
+        'lookup_failed': 'read the music library',
+      }.entries) {
+        issue = problem.key;
+        expect((await check())[song.song.id], contains(problem.value));
+      }
+      issue = null;
+      expect(await check(), isEmpty);
+      expect(methods, isNot(contains('authorize')));
+      expect(methods, isNot(contains('loadQueue')));
+      await music.load(song);
+      expect(song.theme, 'Sprints');
+      expect(methods.last, 'loadQueue');
+    },
+  );
+
+  test(
     'real channel contract drives the ride clock and reports track-specific failures',
     () async {
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -197,25 +259,22 @@ void main() {
         },
       );
       final first = (await music.pick(single: true))!.tracks.single;
-      final next = first.duplicate();
+      final next = first.duplicate().withTheme('Second interval');
+      final firstRow = {...reference, 'occurrence': first.song.id};
+      final nextRow = {...reference, 'occurrence': next.song.id};
       messenger.setMockMethodCallHandler(channel, (call) async {
         methods.add(call.method);
         if (call.method == 'disableRepeat') return null;
         if (call.method == 'startWorkout') {
           expect(call.arguments, {
-            'tracks': [
-              {'id': id, 'occurrence': next.song.id},
-            ],
+            'tracks': [nextRow],
             'seconds': 2.5,
           });
           return true;
         }
         if (call.method == 'loadQueue') {
           expect(call.arguments, {
-            'tracks': [
-              {'id': id, 'occurrence': first.song.id},
-              {'id': id, 'occurrence': next.song.id},
-            ],
+            'tracks': [firstRow, nextRow],
             'start': 1,
             'repeat': true,
             'inClass': true,
