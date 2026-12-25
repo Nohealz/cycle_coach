@@ -234,10 +234,12 @@ class StudioFooter extends StatelessWidget {
     required this.away,
     required this.checking,
     required this.backToLive,
+    required this.review,
   });
   final RidePlayer p;
   final bool away, checking;
   final VoidCallback backToLive;
+  final ValueChanged<String> review;
   @override
   Widget build(BuildContext context) {
     final accent = sectionColor(p.kind, p.preferences);
@@ -250,7 +252,8 @@ class StudioFooter extends StatelessWidget {
           absorbing: checking,
           child: ListenableBuilder(
             listenable: p,
-            builder: (_, _) => Transport(p, key: ValueKey(p.index)),
+            builder: (_, _) =>
+                Transport(p, key: ValueKey(p.index), review: review),
           ),
         ),
         MotionReveal(open: p.showWorkoutStart, child: startButton()),

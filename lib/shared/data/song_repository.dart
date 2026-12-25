@@ -26,6 +26,7 @@ Future<Map<String, String>> checkTracks(
   bool requestAccess = true,
   bool disconnected = false,
   bool Function()? cancelled,
+  void Function(String id, LibraryIssue issue)? onIssue,
 }) async {
   final problems = <String, String>{};
   bool? authorized;
@@ -76,6 +77,7 @@ Future<Map<String, String>> checkTracks(
             : 'No longer in this library';
       }
     } on LibraryIssue catch (error) {
+      onIssue?.call(e.song.id, error);
       problems[e.song.id] = error.message;
     } catch (_) {
       problems[e.song.id] = 'Could not check availability';

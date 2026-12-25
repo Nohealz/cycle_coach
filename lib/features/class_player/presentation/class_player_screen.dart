@@ -11,6 +11,8 @@ import 'package:cycle_coach/shared/settings/preferences.dart';
 import '../domain/live_session.dart';
 import 'package:cycle_coach/features/backup/activity.dart';
 import 'controls.dart';
+import 'session_bar.dart';
+import 'package:cycle_coach/shared/music/song_review.dart';
 import '../domain/live_return.dart';
 import 'live_timeline.dart';
 import 'queue_browser.dart';
@@ -295,20 +297,7 @@ class _StudioState extends ConsumerState<_Studio> {
   }
 
   Future<void> end() async {
-    if (p.locked || p.busy) return;
-    if (!p.finished &&
-        p.preferences.get(Pref.confirmEnd) &&
-        !await confirm(
-          context,
-          'End class?',
-          'This will stop playback. Your saved class and cues will stay on this device.',
-          'End class',
-          destructive: true,
-        )) {
-      return;
-    }
-    if (!mounted) return;
-    final closed = await ref.read(sessionProvider.notifier).end(widget.session);
+    final closed = await endLiveClass(context, ref, widget.session);
     if (!mounted || !closed) return;
     if (context.canPop()) {
       context.pop();
@@ -346,7 +335,7 @@ class _StudioState extends ConsumerState<_Studio> {
     final problems = await p.checkClass();
     if (!mounted) return;
     setState(() => checking = false);
-    await showDialog<void>(
+    final reviewId = await showDialog<String>(
       animationStyle: AppMotion.dialog(context),
       context: context,
       builder: (ctx) => AlertDialog(
@@ -369,6 +358,12 @@ class _StudioState extends ConsumerState<_Studio> {
                       : lime,
                 ),
                 title: Text(q.entry.song.title),
+                onTap: p.issueFor(q.entry.song.id) == null
+                    ? null
+                    : () => Navigator.pop(ctx, q.entry.song.id),
+                trailing: p.issueFor(q.entry.song.id) == null
+                    ? null
+                    : const Icon(Icons.chevron_right),
                 subtitle: Text(
                   problems[q.entry.song.id] ??
                       (p.silent || isDemo(q.entry)
@@ -386,6 +381,46 @@ class _StudioState extends ConsumerState<_Studio> {
         ],
       ),
     );
+    if (mounted && reviewId != null) await reviewSong(reviewId);
+  }
+
+  Future<void> reviewSong(String id) async {
+    final player = p;
+    if (writing ||
+        checking ||
+        player.busy ||
+        player.playing ||
+        player.checkingTracks) {
+      return;
+    }
+    final issue = player.issueFor(id);
+    final entry = player.queue
+        .where((q) => q.entry.song.id == id)
+        .firstOrNull
+        ?.entry;
+    if (entry == null || issue == null) return;
+    final chosen = await showDialog<String>(
+      context: context,
+      animationStyle: AppMotion.dialog(context),
+      builder: (ctx) => SongReview(
+        entry,
+        issue,
+        onUse: canEdit ? (id) => Navigator.pop(ctx, id) : null,
+      ),
+    );
+    if (chosen == null || !mounted || !canEdit) return;
+    final repo = ref.read(classesProvider.notifier);
+    final classId = widget.session.id;
+    final saved = await player.chooseCopy(
+      id,
+      chosen,
+      (changed) => repo.saveLiveEntry(classId, changed),
+    );
+    // The warning disappears on success. A snackbar here covers Play on
+    // smaller phones and can follow the instructor back to Classes.
+    if (!saved && mounted && player.error == null) {
+      notice(context, 'Check class to retry this song.');
+    }
   }
 
   bool get canEdit => !p.hasStarted && !p.locked && !p.busy && !writing;
@@ -492,6 +527,7 @@ class _StudioState extends ConsumerState<_Studio> {
     final scale = media.textScaler.scale(16) / 16 * prefs.get(Pref.playerSize);
     final actions = TrackActions(
       toggle: toggleTrack,
+      review: reviewSong,
       play: playTrack,
       edit: canEdit ? edit : null,
       remove: canEdit ? (i, c) => edit(i, c, delete: true) : null,
@@ -586,6 +622,7 @@ class _StudioState extends ConsumerState<_Studio> {
                     away: away,
                     checking: checking,
                     backToLive: backToLive,
+                    review: reviewSong,
                   );
                   if (split) {
                     return Row(

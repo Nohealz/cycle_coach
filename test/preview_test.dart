@@ -19,6 +19,25 @@ void main() {
   });
 
   test(
+    'the optional copy chooser uses fictional versions and stays off by default',
+    () async {
+      final preview = PreviewLibrary(clock, sampleCopies: true);
+      final arc = (await preview.browse()).tracks.first;
+      expect(await library.available(arc), isTrue);
+      try {
+        await preview.available(arc);
+        fail('Expected a choice between recordings');
+      } on LibraryIssue catch (issue) {
+        expect(issue.code, 'ambiguous');
+        expect(issue.copies.where((e) => e.playable), hasLength(2));
+        final chosen = arc.withLibrarySongId(issue.copies.first.id);
+        expect(await preview.available(chosen), isTrue);
+        expect(await library.available(chosen), isTrue);
+      }
+    },
+  );
+
+  test(
     'a saved test track can be checked silently after a preview restart',
     () async {
       final song = (await library.browse()).tracks.first;

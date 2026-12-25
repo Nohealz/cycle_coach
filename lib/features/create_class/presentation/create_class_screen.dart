@@ -12,6 +12,7 @@ import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
 import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import 'song_picker.dart';
+import 'selection_check.dart';
 import 'song_theme.dart';
 
 class CreateClassScreen extends ConsumerWidget {
@@ -206,6 +207,7 @@ class _DraftState extends ConsumerState<_Draft> {
         track.song.copyWith(id: previous.song.id),
         previous.cues,
         previous.theme,
+        track.librarySongId,
       ),
     );
   }
@@ -232,10 +234,20 @@ class _DraftState extends ConsumerState<_Draft> {
     if (!identical(tracks[index], change)) edit(() => tracks[index] = change);
   }
 
-  void paste(PlaylistKind kind, int at) {
-    if (clipboard == null) return;
+  Future<void> paste(PlaylistKind kind, int at) async {
+    final original = clipboard;
+    if (original == null) return;
+    if (original.song.source == 'apple-ios' &&
+        ref.read(preferencesProvider).get(Pref.disconnected)) {
+      notice(context, 'Reconnect Apple Music before pasting this song.');
+      return;
+    }
+    final checked = await checkSelection(context, ref.read(musicProvider), [
+      original.duplicate(),
+    ]);
+    if (!mounted || checked == null || clipboard != original) return;
     edit(() {
-      sections[kind]!.insert(at, clipboard!.duplicate());
+      sections[kind]!.insert(at, checked.single);
       clipboard = null;
     });
   }
@@ -298,9 +310,9 @@ class _DraftState extends ConsumerState<_Draft> {
         setState(() => clipboard = entry);
         notice(context, 'Copied song, theme and cues for one paste.');
       case 'Paste above':
-        paste(kind, index);
+        await paste(kind, index);
       case 'Paste below':
-        paste(kind, index + 1);
+        await paste(kind, index + 1);
       case 'Replace track':
         await add(kind, replace: index);
       case 'Remove':

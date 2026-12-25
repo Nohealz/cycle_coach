@@ -158,27 +158,21 @@ class ClassesListScreen extends ConsumerWidget {
                           ),
                         ),
                       const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: FilledButton.icon(
-                              icon: Icon(
-                                live
-                                    ? Icons.graphic_eq_rounded
-                                    : Icons.play_arrow_rounded,
-                              ),
-                              label: Text(live ? 'Back to Live' : 'Play'),
-                              onPressed: () => context.push(
-                                live
-                                    ? active!.location
-                                    : '/class-player?id=$id',
-                                extra: live
-                                    ? null
-                                    : ClassPlayerScreen.checkIntent,
+                      if (live)
+                        _ActiveClassActions(active!)
+                      else
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                label: const Text('Play'),
+                                onPressed: () => context.push(
+                                  '/class-player?id=$id',
+                                  extra: ClassPlayerScreen.checkIntent,
+                                ),
                               ),
                             ),
-                          ),
-                          if (!live) ...[
                             const SizedBox(width: 12),
                             Expanded(
                               child: OutlinedButton.icon(
@@ -189,8 +183,7 @@ class ClassesListScreen extends ConsumerWidget {
                               ),
                             ),
                           ],
-                        ],
-                      ),
+                        ),
                       if (!live && !r.entries.every(isDemo))
                         Align(
                           alignment: Alignment.center,
@@ -209,6 +202,65 @@ class ClassesListScreen extends ConsumerWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+class _ActiveClassActions extends ConsumerWidget {
+  const _ActiveClassActions(this.session);
+  final LiveSession session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = session.player;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final narrow =
+            box.maxWidth < MediaQuery.textScalerOf(context).scale(295);
+        const padding = EdgeInsets.symmetric(horizontal: 8);
+        return Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(padding: padding),
+                icon: narrow
+                    ? null
+                    : const Icon(Icons.graphic_eq_rounded, size: 19),
+                label: const Text('Back to Live', textAlign: TextAlign.center),
+                onPressed: () => context.push(session.location),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: ListenableBuilder(
+                listenable: p,
+                builder: (context, _) {
+                  final disabled = p.locked || p.busy;
+                  return OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(44, 46),
+                      padding: padding,
+                      foregroundColor: stopRed,
+                      side: BorderSide(
+                        color: stopRed.withValues(alpha: disabled ? .25 : .7),
+                      ),
+                    ),
+                    icon: narrow
+                        ? null
+                        : const Icon(Icons.stop_circle_rounded, size: 18),
+                    label: const Text('End class', textAlign: TextAlign.center),
+                    onPressed: disabled
+                        ? null
+                        : () => endLiveClass(context, ref, session),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

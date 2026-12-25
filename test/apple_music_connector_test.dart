@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
+import 'fixtures.dart' show track;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -117,6 +119,71 @@ void main() {
         'artwork',
         'settings',
       ]);
+    },
+  );
+
+  test(
+    'queue failures identify the affected song even with preflight off',
+    () async {
+      final player = RidePlayer(
+        music,
+        [
+          (kind: PlaylistKind.workout, entry: track('first')),
+          (kind: PlaylistKind.workout, entry: track('second')),
+        ],
+        isSession: true,
+        preferences: const Preferences().withValue(Pref.preflight, false),
+      );
+      addTearDown(player.dispose);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        switch (call.method) {
+          case 'status':
+          case 'authorize':
+            return 'authorized';
+          case 'loadQueue':
+            throw PlatformException(
+              code: 'ambiguous',
+              details: {
+                'occurrence': 'second',
+                'summary': 'Two matching copies.',
+                'copies': [
+                  {'id': 'recording', 'seconds': 240.0, 'playable': true},
+                  {'id': '0', 'seconds': 240.0, 'playable': true},
+                ],
+              },
+            );
+          case 'available':
+            if (call.arguments['id'] == 'second') {
+              expect(call.arguments['librarySongId'], 'recording');
+            }
+            return true;
+          case 'stop':
+          case 'awake':
+            return null;
+          default:
+            fail('Unexpected music command ${call.method}');
+        }
+      });
+      await player.toggle();
+      expect(player.reviewId, 'second');
+      expect(player.issueFor('first'), isNull);
+      expect(player.hasStarted, isFalse);
+      expect(methods, isNot(contains('available')));
+      Entry? saved;
+      Future<void> save(Entry entry) async {
+        saved = entry;
+      }
+
+      expect(await player.chooseCopy('second', '0', save), isFalse);
+      expect(await player.chooseCopy('second', 'unknown', save), isFalse);
+      expect(saved, isNull);
+      expect(await player.chooseCopy('second', 'recording', save), isTrue);
+      expect(saved!.song.id, 'second');
+      expect(player.queue.first.entry.librarySongId, isNull);
+      expect(player.queue.last.entry.librarySongId, 'recording');
+      expect(player.reviewId, isNull);
+      expect(methods, isNot(contains('play')));
     },
   );
 

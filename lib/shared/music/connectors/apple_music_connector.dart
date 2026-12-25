@@ -34,10 +34,46 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
     } on MissingPluginException {
       throw const LibraryIssue('bridge');
     } on PlatformException catch (error) {
-      throw LibraryIssue(error.code);
+      final details = error.details;
+      if (kIsWeb || details is! Map) throw LibraryIssue(error.code);
+      throw LibraryIssue(
+        error.code,
+        summary: details['summary'] as String?,
+        occurrence: details['occurrence'] as String?,
+        copies: _copies(details['copies']),
+      );
     } on TimeoutException {
       throw const LibraryIssue('timeout');
     }
+  }
+
+  List<LibraryCopy> _copies(Object? raw) {
+    if (raw is! List) return const [];
+    final copies = <LibraryCopy>[];
+    for (final item in raw.whereType<Map>()) {
+      final seconds = item['seconds'];
+      final id = item['id'];
+      if (id is! String ||
+          seconds is! num ||
+          !seconds.isFinite ||
+          seconds <= 0) {
+        continue;
+      }
+      final date = item['added'];
+      copies.add(
+        LibraryCopy(
+          id: id,
+          album: _label(item['album'], 'Unknown album'),
+          rating: _label(item['rating'], 'Unrated'),
+          duration: Duration(milliseconds: (seconds * 1000).round()),
+          playable: item['playable'] == true && id.isNotEmpty && id != '0',
+          added: date is num && date.isFinite && date > 0
+              ? DateTime.fromMillisecondsSinceEpoch((date * 1000).round())
+              : null,
+        ),
+      );
+    }
+    return List.unmodifiable(copies);
   }
 
   @override
@@ -159,6 +195,7 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
     return {
       'id': trackId(entry) ?? (throw const LibraryIssue('missing')),
       if (!kIsWeb) ...{
+        if (entry.librarySongId != null) 'librarySongId': entry.librarySongId!,
         'title': song.title,
         'artist': song.artist,
         'album': song.album ?? '',

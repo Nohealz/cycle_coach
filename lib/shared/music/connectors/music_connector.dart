@@ -31,14 +31,57 @@ abstract interface class QueueAudio {
 
 enum LibraryAccess { undetermined, authorized, denied, restricted }
 
+class LibraryCopy {
+  const LibraryCopy({
+    required this.id,
+    required this.album,
+    required this.duration,
+    required this.rating,
+    required this.playable,
+    this.added,
+  });
+  final String id, album, rating;
+  final Duration duration;
+  final bool playable;
+  final DateTime? added;
+}
+
 class LibraryIssue implements Exception {
-  const LibraryIssue(this.code);
+  const LibraryIssue(
+    this.code, {
+    this.summary,
+    this.occurrence,
+    this.copies = const [],
+  });
   final String code;
+  final String? summary, occurrence;
+  final List<LibraryCopy> copies;
+  bool get canChoose => copies.any((copy) => copy.playable);
+
+  // A copy can stop responding between discovery and confirmation. Offer
+  // other matches without silently selecting a substitute.
+  LibraryIssue afterSelection(
+    LibraryIssue original,
+    String copyId,
+    String songId,
+  ) {
+    return LibraryIssue(
+      code,
+      summary: summary ?? 'Could not verify the selected copy.',
+      occurrence: songId,
+      copies: copies.isNotEmpty
+          ? copies
+          : original.copies
+                .where((copy) => copy.id != copyId || !isTrackIssue)
+                .toList(),
+    );
+  }
 
   bool get isTrackIssue => const {
     'no_match',
     'different_recording',
     'ambiguous',
+    'selection_missing',
     'unplayable',
   }.contains(code);
 
@@ -58,9 +101,17 @@ class LibraryIssue implements Exception {
     'different_recording' =>
       'Only other versions matched. Choose the recording with Replace track.',
     'ambiguous' =>
-      'Multiple copies match. Choose one with Replace track in Edit class.',
+      canChoose
+          ? 'Multiple copies match. Choose a copy before playing.'
+          : 'Multiple copies match, but none can be selected. Check class for details.',
+    'selection_missing' =>
+      canChoose
+          ? 'Your chosen copy is missing. Choose another copy.'
+          : 'Your chosen copy is missing. Replace this track in Edit class.',
     'unplayable' =>
-      'Song found, but playback is unavailable. Try playing it in Music.',
+      canChoose
+          ? 'This copy is unavailable. Choose another copy.'
+          : 'Song found, but playback is unavailable. Try playing it in Music.',
     'lookup_failed' =>
       'Couldn’t read the music library. Open Music, then retry Check class.',
     'focus' =>
@@ -94,6 +145,9 @@ abstract interface class SectionAudio {
 /// Only the active connector may resolve its own library references. A song
 /// can never fall through to an ID belonging to another provider.
 extension MusicIdentity on MusicConnector {
+  bool get supportsLibraryCopies =>
+      source == 'apple-ios' || source == 'preview';
+
   String get displayName => switch (source) {
     'preview' => 'Test library',
     'spotify' => 'Spotify',

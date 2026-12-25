@@ -39,4 +39,26 @@ final class LibraryRecordingTests: XCTestCase {
       XCTAssertEqual($0 as? TransportError, .noMatch)
     }
   }
+
+  func testDuplicateSearchRowsForOneIDAreOneRecording() throws {
+    let saved = recording("10")
+    let copies = [recording("library-A"), recording("library-A"), recording("other", seconds: 155)]
+    XCTAssertEqual(try saved.matchIndex(in: copies), 0)
+    XCTAssertEqual(saved.distinctMatches(in: copies), [0])
+    XCTAssertThrowsError(try saved.matchIndex(in: [recording("0"), recording("0")]))
+  }
+
+  func testExplicitChoiceFollowsRecordingAcrossSearchOrderAndRejectsSubstitution() throws {
+    var saved = recording("10")
+    saved.selectedID = "library-B"
+    let other = recording("10")
+    let selected = recording("library-B")
+    XCTAssertEqual(try saved.matchIndex(in: [other, selected]), 1)
+    XCTAssertEqual(try saved.matchIndex(in: [selected, other]), 0)
+    for wrong in [other, recording("library-B", seconds: 183), recording("library-B", title: "Other")] {
+      XCTAssertThrowsError(try saved.matchIndex(in: [wrong])) {
+        XCTAssertEqual($0 as? TransportError, .selectionMissing)
+      }
+    }
+  }
 }

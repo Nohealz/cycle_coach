@@ -96,7 +96,8 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
   @override
   Future<void> fadeOut(Duration duration) => Future<void>.delayed(duration);
 
-  PreviewLibrary(this.clock);
+  PreviewLibrary(this.clock, {this.sampleCopies = false});
+  final bool sampleCopies;
   final PreviewClock clock;
   bool access = true;
   bool _connected = false;
@@ -162,10 +163,33 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
   Duration _base = Duration.zero;
   Duration? _startedAt;
   @override
-  Future<bool> available(Entry track) async =>
-      access &&
-      track.song.source == source &&
-      _songs.containsKey(track.song.appleMusicId);
+  Future<bool> available(Entry track) async {
+    final id = track.song.appleMusicId;
+    if (!access || track.song.source != source || !_songs.containsKey(id)) {
+      return false;
+    }
+    if (sampleCopies && id == 'arc') {
+      final copies = [
+        for (final rating in ['Clean', 'Explicit', 'Unrated'])
+          LibraryCopy(
+            id: 'arc-$rating',
+            album: 'Daybreak',
+            duration: track.song.duration,
+            rating: rating,
+            playable: rating != 'Unrated',
+          ),
+      ];
+      if (!copies.any((e) => e.playable && e.id == track.librarySongId)) {
+        throw LibraryIssue(
+          'ambiguous',
+          summary: 'Silent example with three fictional recordings.',
+          copies: copies,
+        );
+      }
+    }
+    return true;
+  }
+
   @override
   Future<void> load(Entry track) async {
     if (!await available(track)) throw StateError('Missing preview track');

@@ -9,7 +9,14 @@ import 'shared/services/audio_player_service.dart';
 /// Local browser entry point. The normal app and Codemagic use lib/main.dart.
 void main() {
   final watch = Stopwatch()..start();
-  runApp(previewApp(PreviewLibrary(PreviewClock(() => watch.elapsed))));
+  runApp(
+    previewApp(
+      PreviewLibrary(
+        PreviewClock(() => watch.elapsed),
+        sampleCopies: Uri.base.queryParameters['copies'] == '1',
+      ),
+    ),
+  );
 }
 
 Widget previewApp(PreviewLibrary library) => ProviderScope(

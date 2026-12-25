@@ -14,12 +14,14 @@ typedef EditCue = void Function(int index, CueCard? cue);
 class TrackActions {
   TrackActions({
     required this.toggle,
+    required this.review,
     required this.play,
     required this.edit,
     required this.remove,
     required this.theme,
   });
   final ValueChanged<int> toggle, play;
+  final ValueChanged<String> review;
   final ValueChanged<int>? theme;
   final EditCue? edit, remove;
 
@@ -318,12 +320,33 @@ class TimelineTrack extends StatelessWidget {
                                   ),
                                 if (p.trackProblems[e.song.id]
                                     case final issue?)
-                                  Text(
-                                    issue,
-                                    style: const TextStyle(
-                                      color: Colors.amber,
-                                      fontSize: 13,
-                                    ),
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        issue,
+                                        style: const TextStyle(
+                                          color: Colors.amber,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      if (p.issueFor(e.song.id)
+                                          case final problem? when !p.playing)
+                                        TextButton(
+                                          onPressed:
+                                              p.busy ||
+                                                  p.locked ||
+                                                  p.checkingTracks
+                                              ? null
+                                              : () => actions.review(e.song.id),
+                                          child: Text(
+                                            problem.canChoose && canEdit
+                                                ? 'Choose copy'
+                                                : 'Details',
+                                          ),
+                                        ),
+                                    ],
                                   ),
                               ],
                             ),

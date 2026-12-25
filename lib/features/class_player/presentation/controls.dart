@@ -8,7 +8,8 @@ import 'package:cycle_coach/shared/utils/formatting.dart';
 
 /// Seek on release only. Do not enqueue platform calls on every pointer event.
 class Transport extends StatefulWidget {
-  const Transport(this.player, {super.key, this.mark});
+  const Transport(this.player, {super.key, this.mark, this.review});
+  final ValueChanged<String>? review;
   final RidePlayer player;
   final VoidCallback? mark;
   @override
@@ -21,6 +22,7 @@ class _TransportState extends State<Transport> {
   @override
   Widget build(BuildContext context) {
     final p = widget.player;
+    final reviewId = p.reviewId;
     final max = p.length.inMilliseconds.toDouble();
     final disabled = p.busy || p.locked || max <= 0;
     final narrow =
@@ -45,14 +47,27 @@ class _TransportState extends State<Transport> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (p.error != null)
-          Text(
-            p.error!,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.error,
-              fontSize: 13,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  p.error!,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              if (reviewId != null && widget.review != null)
+                TextButton(
+                  onPressed: disabled || p.checkingTracks
+                      ? null
+                      : () => widget.review!(reviewId),
+                  child: const Text('Review'),
+                ),
+            ],
           ),
         Row(
           children: [

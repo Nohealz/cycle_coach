@@ -93,6 +93,23 @@ class RidePlayer extends ChangeNotifier {
   String? _playbackError;
   Map<String, String> _problems = const {};
   Map<String, String> get trackProblems => _problems;
+  Map<String, LibraryIssue> _issues = const {};
+  LibraryIssue? _playbackIssue;
+  LibraryIssue? issueFor(String id) =>
+      _playbackIssue != null && reviewId == id ? _playbackIssue : _issues[id];
+  String? get reviewId {
+    if (playing || silent || (_issues.isEmpty && _playbackIssue == null)) {
+      return null;
+    }
+    final issue = _playbackIssue;
+    if (issue != null) return issue.occurrence ?? entry.song.id;
+    final first = queue
+        .where((q) => _problems.containsKey(q.entry.song.id))
+        .firstOrNull;
+    final id = first?.entry.song.id;
+    return _issues.containsKey(id) ? id : null;
+  }
+
   Future<Map<String, String>>? _check;
   bool get checkingTracks => _check != null;
   String? get error {
@@ -243,6 +260,8 @@ class RidePlayer extends ChangeNotifier {
         before.get(Pref.disconnected) != disconnected) {
       _checked = false;
       _problems = const {};
+      _issues = const {};
+      _playbackIssue = null;
       _check = null;
     }
     if (playing && before.get(Pref.awake) != prefs.get(Pref.awake)) {
@@ -261,10 +280,73 @@ class RidePlayer extends ChangeNotifier {
     if (i < 0) return;
     // Editing metadata must never replace the active source or duration.
     queue[i] = (
-      entry: Entry(queue[i].entry.song, changed.cues, changed.theme),
+      entry: Entry(
+        queue[i].entry.song,
+        changed.cues,
+        changed.theme,
+        queue[i].entry.librarySongId,
+      ),
       kind: queue[i].kind,
     );
     _notify();
+  }
+
+  // Recheck the selected MusicKit ID before the save. Never alter an active
+  // queue, skip a song, or start audio as part of a repair.
+  Future<bool> chooseCopy(
+    String id,
+    String copyId,
+    Future<void> Function(Entry) save,
+  ) async {
+    if (busy ||
+        locked ||
+        hasStarted ||
+        checkingTracks ||
+        disconnected ||
+        _disposed) {
+      return false;
+    }
+    final i = queue.indexWhere((q) => q.entry.song.id == id);
+    if (i < 0 || !music.supportsLibraryCopies) return false;
+    final problem = issueFor(id);
+    if (problem == null ||
+        !problem.copies.any((copy) => copy.playable && copy.id == copyId)) {
+      return false;
+    }
+    final current = queue[i];
+    final next = current.entry.withLibrarySongId(copyId);
+    var saved = false;
+    await _command(() async {
+      try {
+        if (!await music.available(next)) {
+          throw const LibraryIssue('unplayable');
+        }
+      } on LibraryIssue catch (issue) {
+        final failure = issue.afterSelection(problem, copyId, id);
+        _playbackIssue = failure;
+        _playbackError = failure.message;
+        return;
+      }
+      if (_disposed ||
+          _closing ||
+          disconnected ||
+          locked ||
+          queue[i].entry != current.entry) {
+        return;
+      }
+      try {
+        await save(next);
+      } catch (_) {
+        _playbackError = 'Could not save the copy. Please try again.';
+        return;
+      }
+      if (_disposed || _closing) return;
+      queue[i] = (kind: current.kind, entry: next);
+      _checked = false;
+      saved = true;
+      await checkClass(requestAccess: false);
+    });
+    return saved && !trackProblems.containsKey(id);
   }
 
   void _notify() {
@@ -307,6 +389,7 @@ class RidePlayer extends ChangeNotifier {
     _operation = Completer<void>();
     _epoch++;
     _playbackError = null;
+    _playbackIssue = null;
     _notify();
     try {
       await action();
@@ -325,6 +408,10 @@ class RidePlayer extends ChangeNotifier {
       _loaded = false;
       _queued.clear();
       _queuePolicy = null;
+      if (failure is LibraryIssue &&
+          (failure.summary != null || failure.copies.isNotEmpty)) {
+        _playbackIssue = failure;
+      }
       _playbackError = failure is LibraryIssue
           ? failure.message
           : 'Playback stopped. Check your library access and connection, then try again.';
@@ -421,11 +508,18 @@ class RidePlayer extends ChangeNotifier {
     final active = _check;
     if (active != null) return active;
     _playbackError = null;
+    _playbackIssue = null;
     final prefs = _preferences;
+    final issues = <String, LibraryIssue>{};
     final task = checkTracks(
       [for (final q in queue) q.entry],
       music,
       requestAccess: requestAccess,
+      onIssue: (id, issue) {
+        if (issue.summary != null || issue.copies.isNotEmpty) {
+          issues[id] = issue;
+        }
+      },
       disconnected: disconnected,
       cancelled: () =>
           _disposed ||
@@ -439,6 +533,7 @@ class RidePlayer extends ChangeNotifier {
       final result = await task;
       if (!_disposed && !_closing && _check == task) {
         _problems = Map.unmodifiable(result);
+        _issues = issues;
         _checked = result.isEmpty;
       }
       return _problems;
@@ -699,6 +794,7 @@ class RidePlayer extends ChangeNotifier {
       if (rejoin && !_playing && status.playing && !status.ended) {
         _interrupted = false;
         _playbackError = null;
+        _playbackIssue = null;
         _beginClock();
         _notify();
       }

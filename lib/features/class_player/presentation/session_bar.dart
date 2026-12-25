@@ -3,7 +3,43 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import '../domain/live_session.dart';
+
+/// Ending from Classes follows the same lock and confirmation rules as the player.
+Future<bool> endLiveClass(
+  BuildContext context,
+  WidgetRef ref,
+  LiveSession session,
+) async {
+  final p = session.player;
+  if (p.locked || p.busy || ref.read(sessionProvider) != session) return false;
+  if (!p.finished &&
+      p.preferences.get(Pref.confirmEnd) &&
+      !await confirm(
+        context,
+        'End class?',
+        'This will stop playback. Your saved class and cues will stay on this device.',
+        'End class',
+        destructive: true,
+      )) {
+    return false;
+  }
+  if (!context.mounted ||
+      p.busy ||
+      p.locked ||
+      ref.read(sessionProvider) != session) {
+    return false;
+  }
+  final closed = await ref.read(sessionProvider.notifier).end(session);
+  if (!closed && context.mounted && ref.read(sessionProvider) == session) {
+    notice(
+      context,
+      p.error ?? 'Unable to end class. Return to the player to try again.',
+    );
+  }
+  return closed;
+}
 
 class SessionBar extends ConsumerWidget {
   const SessionBar({super.key});

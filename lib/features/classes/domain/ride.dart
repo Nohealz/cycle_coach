@@ -20,12 +20,20 @@ String newId() => const Uuid().v4();
 
 /// Song.id identifies this occurrence. appleMusicId is the provider's stable identifier.
 class Entry {
-  Entry(this.song, [Iterable<CueCard> cues = const [], String theme = ''])
-    : theme = theme.trim(),
-      cues = List.unmodifiable(
-        [...cues]..sort((a, b) => a.offset.compareTo(b.offset)),
-      );
+  Entry(
+    this.song, [
+    Iterable<CueCard> cues = const [],
+    String theme = '',
+    this.librarySongId,
+  ]) : theme = theme.trim(),
+       cues = List.unmodifiable(
+         [...cues]..sort((a, b) => a.offset.compareTo(b.offset)),
+       );
   final Song song;
+  // A specific on-device MusicKit copy selected for this placement. A new
+  // track or portable class file intentionally starts without this link.
+  final String? librarySongId;
+  Entry withLibrarySongId(String id) => Entry(song, cues, theme, id);
   final List<CueCard> cues;
 
   // The same song can have a different teaching goal each time it is used.
@@ -33,22 +41,26 @@ class Entry {
   String get displayTitle => theme.isEmpty ? song.title : theme;
   String get displaySubtitle =>
       theme.isEmpty ? song.artist : '${song.title} · ${song.artist}';
-  Entry withTheme(String value) => Entry(song, cues, value);
-  Entry withCues(List<CueCard> value) => Entry(song, value, theme);
+  Entry withTheme(String value) => Entry(song, cues, value, librarySongId);
+  Entry withCues(List<CueCard> value) =>
+      Entry(song, value, theme, librarySongId);
   Entry duplicate() => Entry(
     song.copyWith(id: newId()),
     cues.map((c) => c.copyWith(id: newId())),
     theme,
+    librarySongId,
   );
   Map<String, dynamic> toJson() => {
     'song': song.toJson(),
     if (theme.isNotEmpty) 'theme': theme,
+    if (librarySongId != null) 'librarySongId': librarySongId,
     'cues': cues.map((c) => c.toJson()).toList(),
   };
   factory Entry.fromJson(Map<String, dynamic> data) => Entry(
     Song.fromJson(data['song']),
     (data['cues'] as List).map((c) => CueCard.fromJson(c)),
     data['theme'] as String? ?? '',
+    data['librarySongId'] as String?,
   );
 }
 

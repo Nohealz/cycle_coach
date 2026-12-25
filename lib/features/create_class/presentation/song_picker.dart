@@ -11,6 +11,7 @@ import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'music_tile.dart';
+import 'selection_check.dart';
 
 class SongPicker extends ConsumerStatefulWidget {
   const SongPicker({
@@ -39,6 +40,7 @@ class _PickerState extends ConsumerState<SongPicker>
   LibraryAccess access = LibraryAccess.undetermined;
   String? error;
   bool demo = false, showLists = false, busy = false, picking = false;
+  bool verifying = false;
   int generation = 0;
   int? nextOffset;
   Timer? debounce;
@@ -63,7 +65,8 @@ class _PickerState extends ConsumerState<SongPicker>
         music.device != null &&
         !demo &&
         !busy &&
-        !picking) {
+        !picking &&
+        !verifying) {
       connect();
     }
   }
@@ -232,9 +235,25 @@ class _PickerState extends ConsumerState<SongPicker>
     if (!demo) connect();
   }
 
+  Future<void> submit(List<Entry> songs) async {
+    if (verifying) return;
+    verifying = true;
+    try {
+      final checked = await checkSelection(context, music, songs);
+      if (!mounted || checked == null) return;
+      if (checked.isEmpty) {
+        setState(selected.clear);
+      } else {
+        Navigator.pop(context, checked);
+      }
+    } finally {
+      verifying = false;
+    }
+  }
+
   void toggle(Entry e) {
     if (widget.single) {
-      Navigator.pop(context, [e]);
+      submit([e]);
       return;
     }
     setState(() {
@@ -599,8 +618,7 @@ class _PickerState extends ConsumerState<SongPicker>
                       backgroundColor: accent,
                       foregroundColor: ink,
                     ),
-                    onPressed: () =>
-                        Navigator.pop(context, selected.values.toList()),
+                    onPressed: () => submit(selected.values.toList()),
                     child: MotionSwap(
                       selected.length,
                       child: Text('Add (${selected.length})'),

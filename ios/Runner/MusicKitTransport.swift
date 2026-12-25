@@ -8,6 +8,7 @@ enum TransportError: String, Error {
   case noMatch = "no_match"
   case differentRecording = "different_recording"
   case lookupFailed = "lookup_failed"
+  case selectionMissing = "selection_missing"
 }
 
 /// Keep the picked recording separate from the class occurrence and theme.
@@ -18,6 +19,10 @@ struct LibraryRecording: Hashable {
   let artist: String
   let album: String
   let seconds: TimeInterval
+  // An explicit choice is an opaque MusicKit library ID. Keep the original
+  // picker ID for artwork and never silently substitute a different copy.
+  var selectedID: String? = nil
+  var lookupID: String { selectedID ?? id }
 
   private func normalized(_ text: String) -> String {
     text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
@@ -30,24 +35,41 @@ struct LibraryRecording: Hashable {
   // A verified library ID can survive an album label change. Never rely on
   // the ID alone if another song has taken its place.
   func identifies(_ other: LibraryRecording) -> Bool {
-    id == other.id && sameLength(other)
+    lookupID == other.id && sameLength(other)
       && (title == "Untitled" || normalized(title) == normalized(other.title))
       && (artist == "Unknown artist" || normalized(artist) == normalized(other.artist))
   }
 
+  func matchesMetadata(_ other: LibraryRecording) -> Bool {
+    !title.isEmpty && title != "Untitled" && !artist.isEmpty && artist != "Unknown artist"
+      && normalized(other.title) == normalized(title)
+      && normalized(other.artist) == normalized(artist)
+  }
+
+  func matchesRecording(_ other: LibraryRecording) -> Bool {
+    matchesMetadata(other) && sameLength(other)
+      && (album.isEmpty || normalized(other.album) == normalized(album))
+  }
+
+  // Search can return a library ID more than once. Distinct IDs can represent
+  // clean and explicit versions with the same album name and running time.
+  func distinctMatches(in candidates: [LibraryRecording]) -> [Int] {
+    var seen = Set<String>()
+    return candidates.indices.filter { i in
+      let item = candidates[i]
+      guard matchesRecording(item) else { return false }
+      return item.id.isEmpty || item.id == "0" || seen.insert(item.id).inserted
+    }
+  }
+
   func matchIndex(in candidates: [LibraryRecording]) throws -> Int {
     if let exact = candidates.firstIndex(where: identifies) { return exact }
-    guard !title.isEmpty, title != "Untitled", !artist.isEmpty, artist != "Unknown artist"
-    else { throw TransportError.noMatch }
-    let sameSong = candidates.indices.filter {
-      normalized(candidates[$0].title) == normalized(title)
-        && normalized(candidates[$0].artist) == normalized(artist)
+    guard selectedID == nil else { throw TransportError.selectionMissing }
+    let matches = distinctMatches(in: candidates)
+    guard let index = matches.first else {
+      if candidates.contains(where: matchesMetadata) { throw TransportError.differentRecording }
+      throw TransportError.noMatch
     }
-    guard !sameSong.isEmpty else { throw TransportError.noMatch }
-    let matches = sameSong.filter {
-      sameLength(candidates[$0]) && (album.isEmpty || normalized(candidates[$0].album) == normalized(album))
-    }
-    guard let index = matches.first else { throw TransportError.differentRecording }
     guard matches.count == 1 else { throw TransportError.ambiguous }
     return index
   }
@@ -60,6 +82,7 @@ private extension LibraryRecording {
           let seconds = (row["seconds"] as? NSNumber)?.doubleValue, seconds.isFinite, seconds > 0
     else { throw TransportError.missing }
     self.init(id: id, title: title, artist: artist, album: row["album"] as? String ?? "", seconds: seconds)
+    if let chosen = row["librarySongId"] as? String, !chosen.isEmpty { selectedID = chosen }
   }
 
   init(_ song: MusicKit.Song) {
@@ -68,38 +91,117 @@ private extension LibraryRecording {
   }
 }
 
+/// Only the chooser needs IDs. Diagnostics contain counts and status, never
+/// raw error descriptions, account details, or a dump of the music library.
+private struct LibraryFailure: Error {
+  struct Copy {
+    let id: String
+    let album: String
+    let seconds: Double
+    let playable: Bool
+    let rating: String
+    let added: Double?
+
+    init(_ song: MusicKit.Song) {
+      let identifier = song.id.rawValue
+      id = identifier
+      album = song.albumTitle ?? ""
+      seconds = song.duration ?? 0
+      playable = song.playParameters != nil && !identifier.isEmpty && identifier != "0"
+      switch song.contentRating {
+      case .some(.explicit): rating = "Explicit"
+      case .some(.clean): rating = "Clean"
+      default: rating = "Unrated"
+      }
+      added = song.libraryAddedDate?.timeIntervalSince1970
+    }
+
+    var row: [String: Any] {
+      var values: [String: Any] = ["id": id, "album": album, "seconds": seconds,
+                                  "playable": playable, "rating": rating]
+      if let added { values["added"] = added }
+      return values
+    }
+  }
+
+  let reason: TransportError
+  let summary: String
+  var copies: [Copy] = []
+  var occurrence: String? = nil
+
+  var details: [String: Any] {
+    var result: [String: Any] = ["summary": summary, "copies": copies.map { $0.row }]
+    if let occurrence { result["occurrence"] = occurrence }
+    return result
+  }
+}
+
 /// Only query the authorized on-device library, never the Apple Music catalog.
 actor LibraryResolver {
   private var checked: [LibraryRecording: (song: MusicKit.Song, time: TimeInterval)] = [:]
 
   func song(_ reference: LibraryRecording, checking: Bool = false) async throws -> MusicKit.Song {
-    // A fresh check always consults MusicKit. The ensuing queue can reuse the
-    // same result without searching again for every song when Play is tapped.
     let now = ProcessInfo.processInfo.systemUptime
     if !checking, let cached = checked[reference], now - cached.time < 60 { return cached.song }
     checked[reference] = nil
-    var direct = MusicLibraryRequest<MusicKit.Song>()
-    direct.filter(matching: \.id, equalTo: MusicItemID(reference.id))
-    let response = try? await direct.response()
-    let resolved: MusicKit.Song
-    if let exact = response?.items.first(where: { reference.identifies(LibraryRecording($0)) }) {
-      resolved = exact
-    } else {
-      var lookup = MusicLibraryRequest<MusicKit.Song>()
-      lookup.filter(text: reference.title)
-      let candidates: [MusicKit.Song]
-      do {
-        candidates = Array(try await lookup.response().items)
-      } catch {
-        throw TransportError.lookupFailed
-      }
-      let index = try reference.matchIndex(in: candidates.map { LibraryRecording($0) })
-      resolved = candidates[index]
-    }
-    guard resolved.playParameters != nil else { throw TransportError.unplayable }
+    let resolved = try await lookup(reference)
     if checked.count >= 256 { checked.removeAll(keepingCapacity: true) }
     checked[reference] = (resolved, now)
     return resolved
+  }
+
+  private func lookup(_ reference: LibraryRecording) async throws -> MusicKit.Song {
+    var direct = MusicLibraryRequest<MusicKit.Song>()
+    direct.filter(matching: \.id, equalTo: MusicItemID(reference.lookupID))
+    let origin = reference.selectedID == nil ? "picker" : "chosen MusicKit copy"
+    let status: String
+    var directUnavailable = false
+    do {
+      let results = try await direct.response().items
+      if let exact = results.first(where: {
+        reference.identifies(LibraryRecording($0)) && $0.playParameters != nil
+      }) {
+        return exact
+      }
+      if results.contains(where: { reference.identifies(LibraryRecording($0)) }) {
+        directUnavailable = true
+        status = "matched without playback parameters"
+      } else {
+        status = results.isEmpty ? "no result" : "no exact match"
+      }
+    } catch {
+      status = "failed (code \((error as NSError).code))"
+    }
+
+    let summary = "Direct lookup (\(origin)) — \(status)."
+    var lookup = MusicLibraryRequest<MusicKit.Song>()
+    lookup.filter(text: reference.title)
+    let songs: [MusicKit.Song]
+    do {
+      songs = Array(try await lookup.response().items)
+    } catch {
+      throw LibraryFailure(reason: .lookupFailed,
+        summary: "\(summary) Title search failed (code \((error as NSError).code)).")
+    }
+    // Prefer the usable instance when the same ID appears repeatedly.
+    let ordered = songs.filter { $0.playParameters != nil } + songs.filter { $0.playParameters == nil }
+    let records = ordered.map { LibraryRecording($0) }
+    do {
+      // An inaccessible exact match is not consent to switch versions.
+      // A search may still find a usable instance of the same library ID.
+      if directUnavailable && !records.contains(where: reference.identifies) {
+        throw TransportError.unplayable
+      }
+      let index = try reference.matchIndex(in: records)
+      guard ordered[index].playParameters != nil else { throw TransportError.unplayable }
+      return ordered[index]
+    } catch let issue as TransportError {
+      let matches = reference.distinctMatches(in: records)
+      let count = records.filter(reference.matchesMetadata).count
+      let detail = "Title results \(records.count), artist and title matches \(count), distinct recordings \(matches.count)."
+      throw LibraryFailure(reason: issue, summary: "\(summary) \(detail)",
+                           copies: matches.map { LibraryFailure.Copy(ordered[$0]) })
+    }
   }
 }
 
@@ -169,7 +271,13 @@ final class MusicKitTransport {
             !occurrence.isEmpty, ids.insert(occurrence).inserted else {
         throw TransportError.missing
       }
-      let song = try await resolver.song(LibraryRecording(row))
+      let song: MusicKit.Song
+      do {
+        song = try await resolver.song(LibraryRecording(row))
+      } catch var failure as LibraryFailure {
+        failure.occurrence = occurrence
+        throw failure
+      }
       guard ticket == generation else { throw TransportError.cancelled }
       guard let duration = song.duration, duration > 0 else { throw TransportError.unplayable }
       entries.append(.init(song))
@@ -347,9 +455,12 @@ final class MusicKitTransport {
         return
       }
       reply(nil)
+    } catch let failure as LibraryFailure {
+      reply(FlutterError(code: failure.reason.rawValue, message: nil, details: failure.details))
     } catch {
       let code = (error as? TransportError)?.rawValue ?? "prepare_failed"
-      reply(FlutterError(code: code, message: nil, details: nil))
+      let detail = "MusicKit \(method) failed (code \((error as NSError).code))."
+      reply(FlutterError(code: code, message: nil, details: ["summary": detail]))
     }
   }
 }
