@@ -96,8 +96,15 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
   @override
   Future<void> fadeOut(Duration duration) => Future<void>.delayed(duration);
 
-  PreviewLibrary(this.clock, {this.sampleCopies = false});
-  final bool sampleCopies;
+  PreviewLibrary(
+    this.clock, {
+    this.sampleCopies = false,
+    this.sampleVersions = false,
+  });
+  final bool sampleCopies, sampleVersions;
+  static const _versions = {'arc-Clean': 'Clean', 'arc-Explicit': 'Explicit'};
+  static (String, String, int)? _metadata(String? id) =>
+      _songs[_versions.containsKey(id) ? 'arc' : id];
   final PreviewClock clock;
   bool access = true;
   bool _connected = false;
@@ -132,8 +139,9 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
         ? _songs.keys
         : (_playlists[playlist] ?? const <String>[]);
     final results = ids
+        .expand((id) => sampleVersions && id == 'arc' ? _versions.keys : [id])
         .where((id) {
-          final (title, artist, _) = _songs[id]!;
+          final (title, artist, _) = _metadata(id)!;
           return title.toLowerCase().contains(term) ||
               artist.toLowerCase().contains(term);
         })
@@ -142,9 +150,11 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
         .toList();
     return (
       tracks: results.take(pageSize).map((id) {
-        final (title, artist, seconds) = _songs[id]!;
+        final (title, artist, seconds) = _metadata(id)!;
+        final rating = _versions[id];
         return Entry(
           Song(
+            album: rating == null ? null : 'Daybreak',
             id: newId(),
             title: title,
             artist: artist,
@@ -152,6 +162,11 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
             source: source,
             appleMusicId: id,
           ),
+          const [],
+          '',
+          rating == null
+              ? null
+              : MusicKitSelection(id, playlistId: playlist, rating: rating),
         );
       }).toList(),
       playlists: [for (final name in _playlists.keys) (id: name, name: name)],
@@ -165,9 +180,10 @@ class PreviewLibrary implements MusicConnector, SectionAudio {
   @override
   Future<bool> available(Entry track) async {
     final id = track.song.appleMusicId;
-    if (!access || track.song.source != source || !_songs.containsKey(id)) {
+    if (!access || track.song.source != source || _metadata(id) == null) {
       return false;
     }
+    if (_versions.containsKey(id)) return track.librarySongId == id;
     if (sampleCopies && id == 'arc') {
       final copies = [
         for (final rating in ['Clean', 'Explicit', 'Unrated'])

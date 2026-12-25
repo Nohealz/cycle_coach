@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
-import 'fixtures.dart' show track;
+import 'fixtures.dart' show cue, track;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -101,6 +101,7 @@ void main() {
       expect(await music.device!.pick(single: true), isNull);
       final picked = (await music.device!.pick(single: false))!;
       expect(picked.skipped, 2);
+      expect(picked.tracks.first.librarySongId, isNull);
       expect(picked.tracks.map((e) => e.song.appleMusicId), [id, '77']);
       final page = await music.browse(playlist: '35', offset: 50);
       expect(page.nextOffset, 100);
@@ -119,6 +120,65 @@ void main() {
         'artwork',
         'settings',
       ]);
+    },
+  );
+
+  test(
+    'MusicKit selections survive edits, cue previews and Start Workout',
+    () async {
+      const songId = 'i.song-31';
+      const playlistId = 'p.playlist-71';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        switch (call.method) {
+          case 'browse':
+            return {
+              'tracks': [
+                {...row, 'id': '0'},
+                {...row, 'id': songId, 'rating': 'Clean'},
+              ],
+              'playlists': [],
+              'more': false,
+            };
+          case 'artwork':
+            expect(call.arguments['librarySongId'], songId);
+            return null;
+          case 'loadQueue':
+          case 'startWorkout':
+            final entry = call.arguments['tracks'].single;
+            expect(entry['librarySongId'], songId);
+            expect(entry['libraryRating'], 'Clean');
+            expect(entry['libraryPlaylistId'], playlistId);
+            if (call.method == 'loadQueue') {
+              expect(call.arguments['inClass'], isFalse);
+            }
+            return true;
+          default:
+            fail('Unexpected method: ${call.method}');
+        }
+      });
+      final picked = (await music.browse(playlist: playlistId)).tracks.single;
+      final edited = picked.withTheme('Hill').withCues([cue]).duplicate();
+      final saved = Entry.fromJson(edited.toJson());
+      expect(saved.recording?.rating, 'Clean');
+      expect(saved.song.id, isNot(picked.song.id));
+      await music.artwork(songId, librarySongId: saved.librarySongId);
+      await music.load(saved);
+      expect(
+        await music.transitionToWorkout([saved], const Duration(seconds: 3)),
+        isTrue,
+      );
+      expect(methods, ['browse', 'artwork', 'loadQueue', 'startWorkout']);
+      final manual = Entry.fromJson(
+        saved.withLibrarySongId('another').toJson(),
+      );
+      expect(manual.librarySongId, 'another');
+      expect(manual.recording?.playlistId, isNull);
+      expect(manual.recording?.rating, isNull);
+      final other = saved.replacingSong(track('system'));
+      expect(other.recording, isNull);
+      expect(other.theme, 'Hill');
+      expect(other.cues.single.title, cue.title);
     },
   );
 

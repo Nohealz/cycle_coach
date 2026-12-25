@@ -90,6 +90,8 @@ class LibraryIssue implements Exception {
       'Allow Media & Apple Music in Settings to use your library.',
     'restricted' => 'Music access is restricted on this device.',
     'settings_unavailable' => 'Open Settings and find Cycle Coach under Apps.',
+    'browse_failed' =>
+      'Could not load your Music library. Refresh it or try the iPhone picker.',
     'picker_unavailable' =>
       'The iPhone picker could not open. Choose songs below instead.',
     'disconnected' =>
@@ -133,7 +135,7 @@ typedef PickedSongs = ({List<Entry> tracks, int skipped});
 abstract interface class DeviceLibrary {
   Future<PickedSongs?> pick({required bool single});
   Future<void> openSettings();
-  Future<Uint8List?> artwork(String id);
+  Future<Uint8List?> artwork(String id, {String? librarySongId});
 }
 
 /// A connector can fade its own audio. Never use a system or route volume here.

@@ -2,6 +2,7 @@ import MusicKit
 import Flutter
 import MediaPlayer
 import UIKit
+import StoreKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -9,6 +10,7 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    UpdateStore().register(engineBridge.applicationRegistrar.messenger())
     ClassFiles.shared.register(engineBridge.applicationRegistrar.messenger())
     ClassFocus.shared.register(engineBridge.applicationRegistrar.messenger())
     let channel = FlutterMethodChannel(name: "cycle_coach/apple_music",
@@ -19,9 +21,9 @@ import UIKit
   }
 }
 
-// All IDs crossing the channel are opaque strings. A media-library persistent ID
-// may exceed the signed integer range. It isn't an Apple Music catalog ID.
-enum LibraryQuery {
+// MediaPlayer remains only for Apple's system picker and legacy artwork.
+// Its unsigned persistent IDs cross the channel as opaque strings.
+enum SystemPickerItem {
   static func item(_ id: String) -> MPMediaItem? {
     guard let value = UInt64(id), value != 0 else { return nil }
     let query = MPMediaQuery.songs()
@@ -36,33 +38,6 @@ enum LibraryQuery {
     return ["id": String(song.persistentID), "title": song.title ?? "Untitled",
             "artist": song.artist ?? "Unknown artist", "album": song.albumTitle ?? "",
             "seconds": song.playbackDuration]
-  }
-
-  static func browse(_ args: [String: Any]) -> [String: Any] {
-    let search = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let listID = args["playlist"] as? String
-    let offset = max(0, args["offset"] as? Int ?? 0)
-    let fetchLists = listID != nil || (offset == 0 && search.isEmpty)
-    let lists = fetchLists ? (MPMediaQuery.playlists().collections as? [MPMediaPlaylist] ?? []) : []
-    let items: [MPMediaItem]
-    if let id = listID {
-      items = lists.first(where: { String($0.persistentID) == id })?.items ?? []
-    } else {
-      items = MPMediaQuery.songs().items ?? []
-    }
-    var tracks: [[String: Any]] = []
-    var skipped = 0
-    for song in items {
-      if !search.isEmpty && !(song.title ?? "").localizedCaseInsensitiveContains(search)
-          && !(song.artist ?? "").localizedCaseInsensitiveContains(search)
-          && !(song.albumTitle ?? "").localizedCaseInsensitiveContains(search) { continue }
-      guard let track = describe(song) else { continue }
-      if skipped < offset { skipped += 1; continue }
-      tracks.append(track)
-      if tracks.count == 51 { break }
-    }
-    let names = lists.map { ["id": String($0.persistentID), "name": $0.name ?? "Untitled"] }
-    return ["tracks": Array(tracks.prefix(50)), "playlists": names, "more": tracks.count > 50]
   }
 }
 
@@ -119,7 +94,7 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
 
   func mediaPicker(_ mediaPicker: MPMediaPickerController,
                    didPickMediaItems mediaItemCollection: MPMediaItemCollection) {
-    let tracks = mediaItemCollection.items.compactMap(LibraryQuery.describe)
+    let tracks = mediaItemCollection.items.compactMap(SystemPickerItem.describe)
     finishPicker(mediaPicker, value: ["tracks": tracks,
       "skipped": mediaItemCollection.items.count - tracks.count])
   }
@@ -179,21 +154,16 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
     switch call.method {
     case "pick":
       presentPicker(single: args["single"] as? Bool == true, reply: reply)
-    case "browse":
+    case "artwork" where args["librarySongId"] == nil:
       queries.async {
-        let result = LibraryQuery.browse(args)
-        DispatchQueue.main.async { reply(result) }
-      }
-    case "artwork":
-      queries.async {
-        let artwork = LibraryQuery.item(id)?.artwork
+        let artwork = SystemPickerItem.item(id)?.artwork
         DispatchQueue.main.async {
           guard let data = artwork?.image(at: CGSize(width: 96, height: 96))?.jpegData(compressionQuality: 0.8)
           else { reply(nil); return }
           reply(FlutterStandardTypedData(bytes: data))
         }
       }
-    case "available", "loadQueue", "startWorkout", "disableRepeat",
+    case "browse", "artwork", "available", "loadQueue", "startWorkout", "disableRepeat",
          "play", "pause", "seek", "position":
       Task { @MainActor in
         await transport.handle(call.method, args, reply: reply)
@@ -201,5 +171,45 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
     default:
       reply(FlutterMethodNotImplemented)
     }
+  }
+}
+
+/// Only Apple decides which storefront installed this binary. Remote release
+/// notes cannot provide an arbitrary link or change the distribution channel.
+@MainActor
+private final class UpdateStore {
+  private var destination: URL?
+
+  func register(_ messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "cycle_coach/updates", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [self] call, reply in
+      Task { @MainActor in
+        switch call.method {
+        case "source":
+          reply(await self.source())
+        case "open":
+          guard let destination = self.destination else { reply(false); return }
+          UIApplication.shared.open(destination, options: [:]) { opened in reply(opened) }
+        default:
+          reply(FlutterMethodNotImplemented)
+        }
+      }
+    }
+  }
+
+  private func source() async -> [String: String]? {
+    guard let result = try? await StoreKit.AppTransaction.shared,
+          case .verified(let transaction) = result else { return nil }
+    let channel: String
+    if transaction.environment == .production, let id = transaction.appID {
+      channel = "appStore"
+      destination = URL(string: "https://apps.apple.com/app/id\(id)")
+    } else if transaction.environment == .sandbox {
+      channel = "testflight"
+      destination = URL(string: "itms-beta://")
+    } else {
+      return nil
+    }
+    return ["channel": channel, "os": UIDevice.current.systemVersion]
   }
 }

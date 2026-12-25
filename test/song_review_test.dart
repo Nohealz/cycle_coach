@@ -65,7 +65,17 @@ class _Library {
       case 'status':
         return 'authorized';
       case 'browse':
-        return {'tracks': _rows, 'playlists': [], 'more': false};
+        return {
+          'tracks': call.arguments['playlist'] == 'list-A'
+              ? [
+                  for (final row in _copies.take(2)) {..._rows[1], ...row},
+                ]
+              : _rows,
+          'playlists': [
+            {'id': 'list-A', 'name': 'My ride'},
+          ],
+          'more': false,
+        };
       case 'pick':
         return {
           'tracks': call.arguments['single'] == true ? [_rows[1]] : _rows,
@@ -74,16 +84,27 @@ class _Library {
       case 'available':
         checks.add(call.arguments['librarySongId'] ?? call.arguments['id']);
         if (waiting != null) await waiting!.future;
-        if (call.arguments['id'] != 'B1') return true;
+        final id = call.arguments['id'];
+        if (id == 'clean-id' || id == 'explicit-id') {
+          expect(call.arguments['librarySongId'], id);
+          expect(call.arguments['libraryPlaylistId'], 'list-A');
+          return true;
+        }
+        if (id != 'B1') return true;
         if (unavailable) {
           throw PlatformException(
             code: 'no_match',
             details: {'summary': 'No matching copies.'},
           );
         }
-        if (call.arguments['librarySongId'] == null) {
+        // A song that disappeared between browsing and adding must not
+        // silently switch to the copy with identical metadata.
+        if (call.arguments['librarySongId'] == null ||
+            call.arguments['librarySongId'] == 'B1') {
           throw PlatformException(
-            code: 'ambiguous',
+            code: call.arguments['librarySongId'] == null
+                ? 'ambiguous'
+                : 'selection_missing',
             details: {
               'summary': 'Direct lookup failed. Three matching recordings.',
               'copies': _copies,
@@ -146,8 +167,61 @@ Future<_Library> _open(
 
 void main() {
   useTestFonts();
+
   testWidgets(
-    'Add checks immediately with playback preflight off and saves a verified choice in order',
+    'MusicKit playlist keeps the chosen versions in tap order without asking again',
+    (t) async {
+      final lib = await _open(t, edit: true);
+      await tap(t, 'Add Song');
+      await tap(t, 'Playlists');
+      await tap(t, 'My ride');
+      expect(find.text('good 4 u'), findsNWidgets(2));
+      await tap(t, 'Explicit · SOUR');
+      await tap(t, 'Clean · SOUR');
+      await tap(t, 'Add (2)');
+      expect(find.text('Choose a copy'), findsNothing);
+      expect(lib.checks, ['explicit-id', 'clean-id']);
+      expect(find.text('Olivia Rodrigo · Clean'), findsOneWidget);
+      expect(find.text('Olivia Rodrigo · Explicit'), findsOneWidget);
+      expect(lib.calls, isNot(contains('play')));
+      await tap(t, 'Save');
+      final saved = (await LocalStorageService().load()).single;
+      final pre = saved.sections[PlaylistKind.pre]!;
+      expect(pre.map((e) => e.librarySongId), ['explicit-id', 'clean-id']);
+      expect(pre.map((e) => e.recording?.rating), ['Explicit', 'Clean']);
+      expect(pre.every((e) => e.recording?.playlistId == 'list-A'), isTrue);
+      expect(pre.first.song.id, isNot(pre.last.song.id));
+      final exported = exportPlans([saved]);
+      for (final value in [
+        'list-A',
+        'explicit-id',
+        'clean-id',
+        'libraryRating',
+        'libraryPlaylistId',
+      ]) {
+        expect(exported, isNot(contains(value)));
+      }
+      await tap(t, 'Open player');
+      await tap(t, 'Play');
+      final rows = lib.loaded!;
+      expect(rows.take(2).map((e) => e['librarySongId']), [
+        'explicit-id',
+        'clean-id',
+      ]);
+      expect(
+        rows.take(2).every((e) => e['libraryPlaylistId'] == 'list-A'),
+        isTrue,
+      );
+      expect(find.text('Choose a copy'), findsNothing);
+      await t.tap(find.byTooltip('End class'));
+      await t.pumpAndSettle();
+      await tap(t, 'End class');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'Add asks for a new copy if a selected recording disappeared before verification',
     (t) async {
       final lib = await _open(t, edit: true);
       await tap(t, 'Add Song');
@@ -166,7 +240,7 @@ void main() {
           .single
           .sections[PlaylistKind.pre]!;
       expect(pre.map((e) => e.song.appleMusicId), ['first', 'B1', 'last']);
-      expect(pre.map((e) => e.librarySongId), [null, 'clean-id', null]);
+      expect(pre.map((e) => e.librarySongId), ['first', 'clean-id', 'last']);
       expect(lib.calls, isNot(contains('play')));
       expect(lib.loaded, isNull);
     },
@@ -264,6 +338,7 @@ void main() {
       final saved = (await LocalStorageService().load()).single;
       final fixed = saved.entries.elementAt(1);
       expect(fixed.librarySongId, 'clean-id');
+      expect(fixed.recording?.rating, 'Clean');
       expect(fixed.song.appleMusicId, 'B1');
       expect(fixed.theme, 'Sprints');
       expect(fixed.cues.single.title, 'Climb');

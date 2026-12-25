@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'shared/theme/app_theme.dart';
 import 'app_router.dart';
+import 'features/updates/launch_gate.dart';
 import 'features/backup/file_inbox.dart';
 import 'shared/settings/preferences.dart';
 
@@ -46,9 +47,11 @@ class App extends ConsumerWidget {
               ? Stack(
                   fit: StackFit.expand,
                   children: [
-                    FileInbox(
-                      navigatorKey: router.routerDelegate.navigatorKey,
-                      child: child!,
+                    LaunchGate(
+                      child: FileInbox(
+                        navigatorKey: router.routerDelegate.navigatorKey,
+                        child: child!,
+                      ),
                     ),
                     IgnorePointer(
                       child: AnimatedContainer(

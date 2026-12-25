@@ -18,22 +18,40 @@ extension PlaylistLabel on PlaylistKind {
 
 String newId() => const Uuid().v4();
 
-/// Song.id identifies this occurrence. appleMusicId is the provider's stable identifier.
+/// Device-local playback identity. Playlist membership is an extra way to
+/// retrieve this song, never permission to substitute a different recording.
+class MusicKitSelection {
+  const MusicKitSelection(this.id, {this.playlistId, String? rating})
+    : rating = rating == 'Clean' || rating == 'Explicit' ? rating : null;
+
+  final String id;
+  final String? playlistId, rating;
+}
+
+/// Song.id identifies the placement. appleMusicId is the original picker ID.
 class Entry {
   Entry(
     this.song, [
     Iterable<CueCard> cues = const [],
     String theme = '',
-    this.librarySongId,
+    this.recording,
   ]) : theme = theme.trim(),
        cues = List.unmodifiable(
          [...cues]..sort((a, b) => a.offset.compareTo(b.offset)),
        );
   final Song song;
-  // A specific on-device MusicKit copy selected for this placement. A new
-  // track or portable class file intentionally starts without this link.
-  final String? librarySongId;
-  Entry withLibrarySongId(String id) => Entry(song, cues, theme, id);
+  final MusicKitSelection? recording;
+  String? get librarySongId => recording?.id;
+
+  // A manual choice is independent of any previous playlist.
+  Entry withLibrarySongId(String id, {String? rating}) =>
+      Entry(song, cues, theme, MusicKitSelection(id, rating: rating));
+  Entry replacingSong(Entry replacement) => Entry(
+    replacement.song.copyWith(id: song.id),
+    cues,
+    theme,
+    replacement.recording,
+  );
   final List<CueCard> cues;
 
   // The same song can have a different teaching goal each time it is used.
@@ -41,26 +59,35 @@ class Entry {
   String get displayTitle => theme.isEmpty ? song.title : theme;
   String get displaySubtitle =>
       theme.isEmpty ? song.artist : '${song.title} · ${song.artist}';
-  Entry withTheme(String value) => Entry(song, cues, value, librarySongId);
-  Entry withCues(List<CueCard> value) =>
-      Entry(song, value, theme, librarySongId);
+  Entry withTheme(String value) => Entry(song, cues, value, recording);
+  Entry withCues(List<CueCard> value) => Entry(song, value, theme, recording);
   Entry duplicate() => Entry(
     song.copyWith(id: newId()),
     cues.map((c) => c.copyWith(id: newId())),
     theme,
-    librarySongId,
+    recording,
   );
   Map<String, dynamic> toJson() => {
     'song': song.toJson(),
     if (theme.isNotEmpty) 'theme': theme,
-    if (librarySongId != null) 'librarySongId': librarySongId,
+    if (recording case final selected?) ...{
+      'librarySongId': selected.id,
+      if (selected.playlistId != null) 'libraryPlaylistId': selected.playlistId,
+      if (selected.rating != null) 'libraryRating': selected.rating,
+    },
     'cues': cues.map((c) => c.toJson()).toList(),
   };
   factory Entry.fromJson(Map<String, dynamic> data) => Entry(
     Song.fromJson(data['song']),
     (data['cues'] as List).map((c) => CueCard.fromJson(c)),
     data['theme'] as String? ?? '',
-    data['librarySongId'] as String?,
+    data['librarySongId'] == null
+        ? null
+        : MusicKitSelection(
+            data['librarySongId'] as String,
+            playlistId: data['libraryPlaylistId'] as String?,
+            rating: data['libraryRating'] as String?,
+          ),
   );
 }
 

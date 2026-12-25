@@ -156,7 +156,7 @@ Future<List<Ride>> matchPlans(
         if (issue.isTrackIssue) continue;
         rethrow;
       }
-      results[s.id] = Entry(candidate.song.copyWith(id: s.id), e.cues, e.theme);
+      results[s.id] = e.replacingSong(candidate);
     }
   }
   return rides

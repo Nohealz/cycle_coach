@@ -46,6 +46,8 @@ class _PickerState extends ConsumerState<SongPicker>
   Timer? debounce;
 
   bool get preview => music.source == 'preview';
+  bool get searchPlaylist =>
+      playlist != null && (preview || music.device != null);
   bool get connected => access == LibraryAccess.authorized;
   String keyOf(Entry e) =>
       '${e.song.source}/${music.trackId(e) ?? e.song.title}';
@@ -196,7 +198,7 @@ class _PickerState extends ConsumerState<SongPicker>
     debounce?.cancel();
     generation++;
     setState(() {
-      playlist = null;
+      if (!searchPlaylist) playlist = null;
       showLists = false;
       nextOffset = null;
       tracks = [];
@@ -336,7 +338,7 @@ class _PickerState extends ConsumerState<SongPicker>
                     ? 'Turn on Silent library in the preview controls, then retry.'
                     : 'Allow Media & Apple Music for Cycle Coach in Settings, then return here.')
               : preview
-              ? 'Browse 30 fictional songs and 4 playlists. This preview is silent and never contacts Apple.'
+              ? 'Browse fictional songs and 4 playlists. This preview is silent and never contacts Apple.'
               : 'Choose songs and playlists saved in your Music library. Cycle Coach uses your permission to play them alongside your cues.',
           style: const TextStyle(color: muted, fontSize: 16, height: 1.45),
         ),
@@ -429,7 +431,9 @@ class _PickerState extends ConsumerState<SongPicker>
             ),
           CupertinoSearchTextField(
             controller: search,
-            placeholder: 'Search your library',
+            placeholder: searchPlaylist
+                ? 'Search this playlist'
+                : 'Search your library',
             backgroundColor: panel,
             itemColor: muted,
             style: const TextStyle(color: Colors.white, fontSize: 16),
@@ -525,7 +529,9 @@ class _PickerState extends ConsumerState<SongPicker>
                 showLists
                     ? 'No saved playlists. Create one in Music, then refresh.'
                     : search.text.trim().isNotEmpty
-                    ? 'No matching songs in your library.'
+                    ? (searchPlaylist
+                          ? 'No matching songs in this playlist.'
+                          : 'No matching songs in your library.')
                     : playlist != null
                     ? 'No playable songs in this playlist.'
                     : 'Add songs to your library in Music, then refresh.',

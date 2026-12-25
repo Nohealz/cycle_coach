@@ -284,7 +284,7 @@ class RidePlayer extends ChangeNotifier {
         queue[i].entry.song,
         changed.cues,
         changed.theme,
-        queue[i].entry.librarySongId,
+        queue[i].entry.recording,
       ),
       kind: queue[i].kind,
     );
@@ -309,12 +309,12 @@ class RidePlayer extends ChangeNotifier {
     final i = queue.indexWhere((q) => q.entry.song.id == id);
     if (i < 0 || !music.supportsLibraryCopies) return false;
     final problem = issueFor(id);
-    if (problem == null ||
-        !problem.copies.any((copy) => copy.playable && copy.id == copyId)) {
-      return false;
-    }
+    final choice = problem?.copies
+        .where((copy) => copy.playable && copy.id == copyId)
+        .firstOrNull;
+    if (problem == null || choice == null) return false;
     final current = queue[i];
-    final next = current.entry.withLibrarySongId(copyId);
+    final next = current.entry.withLibrarySongId(copyId, rating: choice.rating);
     var saved = false;
     await _command(() async {
       try {

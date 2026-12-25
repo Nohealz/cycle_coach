@@ -30,7 +30,7 @@ class FakeDevice implements DeviceLibrary {
   @override
   Future<PickedSongs?> pick({required bool single}) async => result;
   @override
-  Future<Uint8List?> artwork(String id) async => null;
+  Future<Uint8List?> artwork(String id, {String? librarySongId}) async => null;
 }
 
 void main() {
@@ -298,6 +298,11 @@ void main() {
     await t.enterText(find.byType(CupertinoSearchTextField), 'ridge');
     await t.testTextInput.receiveAction(TextInputAction.search);
     await t.pumpAndSettle();
+    expect(find.text('No matching songs in this playlist.'), findsOneWidget);
+    await tap(t, 'Songs');
+    await t.enterText(find.byType(CupertinoSearchTextField), 'ridge');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
     await tap(t, 'Ridgeline (Long Ascent Mix)');
     await tap(t, 'Add (3)');
     await tap(t, 'Save');
@@ -497,12 +502,26 @@ void main() {
     await t.tap(options);
     await t.pumpAndSettle();
     await tap(t, 'Copy song');
-    await tap(t, 'Paste Song');
+    // The first visible Paste Song may be in Workout on a small display.
+    final paste = find.descendant(
+      of: find.byKey(const ValueKey(PlaylistKind.pre)),
+      matching: find.text('Paste Song'),
+    );
+    await t.scrollUntilVisible(
+      paste,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    await t.tap(paste);
+    await t.pumpAndSettle();
     expect(find.text('Paste Song'), findsNothing);
     await tap(t, 'Save');
     await tap(t, 'Classes');
     final saved = (await LocalStorageService().load()).first.entries.toList();
     expect(saved.length, 4);
+    expect(saved.first.song.appleMusicId, saved[1].song.appleMusicId);
+    expect(saved.first.song.id, isNot(saved[1].song.id));
     expect(saved.first.cues.single.id, isNot(saved[1].cues.single.id));
   });
   testWidgets(

@@ -13,6 +13,33 @@ final class LibraryRecordingTests: XCTestCase {
     XCTAssertEqual(try saved.matchIndex(in: copies), 1)
   }
 
+  func testPlaylistUsesSongIdentityAcrossReordersAndRejectsLookalikes() throws {
+    var row: [String: Any] = [
+      "id": "i.original", "librarySongId": "i.original", "libraryPlaylistId": "p.ride",
+      "title": "good 4 u", "artist": "Olivia Rodrigo", "album": "SOUR", "seconds": NSNumber(value: 178),
+    ]
+    let saved = try LibraryRecording(row)
+    XCTAssertEqual(saved.lookupID, "i.original")
+    XCTAssertEqual(saved.playlistID, "p.ride")
+    let other = recording("i.other")
+    let chosen = recording("i.original")
+    XCTAssertEqual(try saved.matchIndex(in: [other, chosen]), 1)
+    XCTAssertEqual(try saved.matchIndex(in: [chosen, other]), 0)
+    XCTAssertThrowsError(try saved.matchIndex(in: [other])) {
+      XCTAssertEqual($0 as? TransportError, .selectionMissing)
+    }
+    row["libraryRating"] = "Clean"
+    let clean = try LibraryRecording(row)
+    var changed = chosen
+    changed.rating = "Explicit"
+    XCTAssertFalse(clean.identifies(changed))
+    XCTAssertTrue(clean.identifies(chosen)) // The lookup may omit the rating.
+    row["librarySongId"] = "0"
+    XCTAssertThrowsError(try LibraryRecording(row)) {
+      XCTAssertEqual($0 as? TransportError, .missing)
+    }
+  }
+
   func testOldIDFindsOneRecordingWithoutDependingOnThePicker() throws {
     let saved = recording("10")
     let copies = [

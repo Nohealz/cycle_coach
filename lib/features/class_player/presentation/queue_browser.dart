@@ -115,7 +115,7 @@ TrackArtwork? timelineArtwork(
     return null;
   }
   return TrackArtwork(
-    key: ValueKey((entry.song.id, device)),
+    key: ValueKey((entry.song.id, entry.librarySongId, device)),
     entry: entry,
     device: device,
   );

@@ -19,6 +19,31 @@ void main() {
   });
 
   test(
+    'playlist example keeps both versions after restarting the preview',
+    () async {
+      final preview = PreviewLibrary(clock, sampleVersions: true);
+      final page = await preview.browse(
+        playlist: 'Warm-up spins',
+        query: 'morning',
+      );
+      expect(page.tracks.map((e) => e.recording?.rating), [
+        'Clean',
+        'Explicit',
+      ]);
+      for (final track in page.tracks) {
+        final saved = Entry.fromJson(track.toJson());
+        expect(saved.recording?.playlistId, 'Warm-up spins');
+        expect(saved.librarySongId, saved.song.appleMusicId);
+        expect(await library.available(saved), isTrue);
+        expect(
+          await library.available(saved.withLibrarySongId('different')),
+          isFalse,
+        );
+      }
+    },
+  );
+
+  test(
     'the optional copy chooser uses fictional versions and stays off by default',
     () async {
       final preview = PreviewLibrary(clock, sampleCopies: true);

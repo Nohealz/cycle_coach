@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:cycle_coach/features/classes/data/class_repo.dart';
 import 'package:cycle_coach/features/class_player/presentation/controls.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
+import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
@@ -67,6 +68,10 @@ class _DraftState extends ConsumerState<_Draft> {
             PlaylistKind.workout => false,
           },
   };
+  // A long list can recycle a section while editing another. Keep its
+  // visibility with the draft, independent of saved class data.
+  final _collapsed = <PlaylistKind>{};
+  final _panelScroll = ExpansionScroll();
   bool dirty = false, saving = false;
   Entry? clipboard;
   @override
@@ -202,14 +207,7 @@ class _DraftState extends ConsumerState<_Draft> {
       notice(context, 'Choose a longer track or adjust the later cues first.');
       return;
     }
-    edit(
-      () => list[replace] = Entry(
-        track.song.copyWith(id: previous.song.id),
-        previous.cues,
-        previous.theme,
-        track.librarySongId,
-      ),
-    );
+    edit(() => list[replace] = previous.replacingSong(track));
   }
 
   Future<void> cues(PlaylistKind kind, int index) async {
@@ -384,197 +382,7 @@ class _DraftState extends ConsumerState<_Draft> {
                 ),
                 const SizedBox(height: 14),
                 for (final kind in PlaylistKind.values)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(15),
-                    decoration: BoxDecoration(
-                      color: panel,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Builder(
-                      builder: (context) {
-                        final items = sections[kind]!;
-                        final accent = sectionColor(kind, prefs);
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: 14,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(
-                                  kind.title,
-                                  style: heading.copyWith(color: accent),
-                                ),
-                                Text(
-                                  durationToMMSS(Ride.totalTime(items)),
-                                  style: digits.copyWith(color: aqua),
-                                ),
-                              ],
-                            ),
-                            if (kind != PlaylistKind.workout)
-                              Row(
-                                children: [
-                                  const Expanded(
-                                    child: Text(
-                                      'Shuffle playback',
-                                      style: TextStyle(color: muted),
-                                    ),
-                                  ),
-                                  Switch(
-                                    value: shuffle[kind]!,
-                                    onChanged: (v) =>
-                                        edit(() => shuffle[kind] = v),
-                                  ),
-                                ],
-                              ),
-                            const SizedBox(height: 8),
-                            if (items.isNotEmpty)
-                              ReorderableListView.builder(
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
-                                buildDefaultDragHandles: false,
-                                itemCount: items.length,
-                                onReorder: (from, to) => edit(() {
-                                  if (to > from) to--;
-                                  final moved = items.removeAt(from);
-                                  items.insert(to, moved);
-                                }),
-                                itemBuilder: (context, i) {
-                                  final e = items[i];
-                                  final issue = trackProblem(e, music);
-                                  return Container(
-                                    key: ValueKey(e.song.id),
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 8,
-                                    ),
-                                    decoration: const BoxDecoration(
-                                      border: Border(
-                                        top: BorderSide(color: line),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      children: [
-                                        Row(
-                                          children: [
-                                            ReorderableDragStartListener(
-                                              index: i,
-                                              child: const Padding(
-                                                padding: EdgeInsets.only(
-                                                  right: 10,
-                                                ),
-                                                child: Icon(
-                                                  Icons.drag_handle,
-                                                  color: muted,
-                                                ),
-                                              ),
-                                            ),
-                                            Expanded(
-                                              child: InkWell(
-                                                onLongPress: () =>
-                                                    actions(kind, i),
-                                                onTap: () => cues(kind, i),
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      '${i + 1}. ${e.song.title}',
-                                                      style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                    Text(
-                                                      e.song.artist,
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        color: muted,
-                                                      ),
-                                                    ),
-                                                    Text(
-                                                      '${durationToMMSS(e.song.duration)}  •  ${cueCount(e.cues.length)}',
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        color: aqua,
-                                                      ),
-                                                    ),
-                                                    if (issue != null)
-                                                      Text(
-                                                        issue,
-                                                        style: const TextStyle(
-                                                          fontSize: 12,
-                                                          color: Colors.amber,
-                                                        ),
-                                                      ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Edit cues',
-                                              onPressed: () => cues(kind, i),
-                                              icon: const Icon(
-                                                Icons.sticky_note_2_outlined,
-                                              ),
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Track options',
-                                              onPressed: () => actions(kind, i),
-                                              icon: const Icon(Icons.more_vert),
-                                            ),
-                                          ],
-                                        ),
-                                        SongThemeField(
-                                          key: ValueKey('theme-${e.song.id}'),
-                                          initial: e.theme,
-                                          onChanged: (value) {
-                                            final changed = items[i].withTheme(
-                                              value,
-                                            );
-                                            if (dirty) {
-                                              items[i] = changed;
-                                            } else {
-                                              edit(() => items[i] = changed);
-                                            }
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: accent,
-                                    foregroundColor: ink,
-                                  ),
-                                  onPressed: () => add(kind),
-                                  icon: const Icon(Icons.add),
-                                  label: const Text('Add Song'),
-                                ),
-                                if (clipboard != null)
-                                  OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: accent,
-                                    ),
-                                    onPressed: () => paste(kind, items.length),
-                                    icon: const Icon(Icons.content_paste),
-                                    label: const Text('Paste Song'),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
+                  _section(kind, sectionColor(kind, prefs), music),
                 if (sections.values.any((items) => items.isNotEmpty))
                   Center(
                     child: TextButton.icon(
@@ -590,6 +398,208 @@ class _DraftState extends ConsumerState<_Draft> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _section(PlaylistKind kind, Color accent, MusicConnector music) {
+    final items = sections[kind]!;
+    final issues = [for (final e in items) trackProblem(e, music)];
+    final cues = items.fold<int>(0, (sum, e) => sum + e.cues.length);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Material(
+        color: panel,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Builder(
+          builder: (card) => ExpansionTile(
+            key: ValueKey(kind),
+            initiallyExpanded: !_collapsed.contains(kind),
+            onExpansionChanged: (open) {
+              if (open) {
+                _collapsed.remove(kind);
+              } else {
+                _collapsed.add(kind);
+              }
+              _panelScroll.reveal(card, open);
+            },
+            shape: const Border(),
+            collapsedShape: const Border(),
+            iconColor: accent,
+            collapsedIconColor: muted,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            expandedAlignment: Alignment.centerLeft,
+            title: Text(kind.title, style: heading.copyWith(color: accent)),
+            subtitle: Wrap(
+              spacing: 12,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  durationToMMSS(Ride.totalTime(items)),
+                  style: digits.copyWith(color: aqua),
+                ),
+                Text(songCount(items.length)),
+                Text(cueCount(cues)),
+                if (shuffle[kind]!)
+                  const Icon(
+                    Icons.shuffle_rounded,
+                    size: 16,
+                    color: muted,
+                    semanticLabel: 'Shuffle on',
+                  ),
+                if (issues.any((issue) => issue != null))
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    size: 17,
+                    color: Colors.amber,
+                    semanticLabel: 'Song needs attention',
+                  ),
+              ],
+            ),
+            children: [
+              if (kind != PlaylistKind.workout)
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Shuffle playback',
+                        style: TextStyle(color: muted),
+                      ),
+                    ),
+                    Switch(
+                      value: shuffle[kind]!,
+                      onChanged: (v) => edit(() => shuffle[kind] = v),
+                    ),
+                  ],
+                ),
+              const SizedBox(height: 8),
+              if (items.isNotEmpty)
+                ReorderableListView.builder(
+                  primary: false,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: items.length,
+                  onReorder: (from, to) => edit(() {
+                    if (to > from) to--;
+                    final moved = items.removeAt(from);
+                    items.insert(to, moved);
+                  }),
+                  itemBuilder: (_, i) => _songRow(kind, i, issues[i]),
+                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: ink,
+                    ),
+                    onPressed: () => add(kind),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add Song'),
+                  ),
+                  if (clipboard != null)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: accent),
+                      onPressed: () => paste(kind, items.length),
+                      icon: const Icon(Icons.content_paste),
+                      label: const Text('Paste Song'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _songRow(PlaylistKind kind, int i, String? issue) {
+    final items = sections[kind]!;
+    final e = items[i];
+    return Container(
+      key: ValueKey(e.song.id),
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: line)),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              ReorderableDragStartListener(
+                index: i,
+                child: const Padding(
+                  padding: EdgeInsets.only(right: 10),
+                  child: Icon(Icons.drag_handle, color: muted),
+                ),
+              ),
+              Expanded(
+                child: InkWell(
+                  onLongPress: () => actions(kind, i),
+                  onTap: () => cues(kind, i),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${i + 1}. ${e.song.title}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        [
+                          e.song.artist,
+                          if (e.recording?.rating case final rating?) rating,
+                        ].join(' · '),
+                        style: const TextStyle(fontSize: 12, color: muted),
+                      ),
+                      Text(
+                        '${durationToMMSS(e.song.duration)}  •  ${cueCount(e.cues.length)}',
+                        style: const TextStyle(fontSize: 12, color: aqua),
+                      ),
+                      if (issue != null)
+                        Text(
+                          issue,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.amber,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Edit cues',
+                onPressed: () => cues(kind, i),
+                icon: const Icon(Icons.sticky_note_2_outlined),
+              ),
+              IconButton(
+                tooltip: 'Track options',
+                onPressed: () => actions(kind, i),
+                icon: const Icon(Icons.more_vert),
+              ),
+            ],
+          ),
+          SongThemeField(
+            key: ValueKey('theme-${e.song.id}'),
+            initial: e.theme,
+            onChanged: (value) {
+              final changed = items[i].withTheme(value);
+              if (dirty) {
+                items[i] = changed;
+              } else {
+                edit(() => items[i] = changed);
+              }
+            },
+          ),
+        ],
       ),
     );
   }

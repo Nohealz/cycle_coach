@@ -61,6 +61,39 @@ abstract final class AppMotion {
   );
 }
 
+/// Share one instance per scrollable so opening a second panel cancels
+/// any pending scroll for the first.
+class ExpansionScroll {
+  // Let the tile finish growing so the scroll range includes its new content.
+  // A second tap or a user scroll takes precedence over automatic movement.
+  int _expansion = 0;
+
+  Future<void> reveal(BuildContext panel, bool open) async {
+    final ticket = ++_expansion;
+    if (!open) return;
+    final position = Scrollable.of(panel).position;
+    final before = position.pixels;
+    final duration = AppMotion.duration(panel, AppMotion.control);
+    await Future<void>.delayed(AppMotion.duration(panel, AppMotion.expand));
+    await WidgetsBinding.instance.endOfFrame;
+    if (!panel.mounted ||
+        ticket != _expansion ||
+        position.pixels != before ||
+        position.isScrollingNotifier.value) {
+      return;
+    }
+    final tall = panel.size!.height > position.viewportDimension;
+    await Scrollable.ensureVisible(
+      panel,
+      alignmentPolicy: tall
+          ? ScrollPositionAlignmentPolicy.explicit
+          : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+    );
+  }
+}
+
 /// Skip layout animation entirely for reduced motion. AnimatedSize with a
 /// zero duration can synchronously mark itself dirty during layout.
 class MotionSize extends StatelessWidget {

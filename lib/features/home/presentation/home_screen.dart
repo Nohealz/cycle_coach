@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:cycle_coach/features/updates/launch_gate.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/features/classes/data/class_repo.dart';
@@ -71,6 +72,7 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ],
                 ),
+                if (session == null) const OptionalUpdateBanner(),
                 const SizedBox(height: 40),
                 Text(
                   session != null

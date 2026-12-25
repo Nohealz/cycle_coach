@@ -113,30 +113,38 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
     return raw.trim();
   }
 
-  List<Entry> _tracks(List rows) {
+  List<Entry> _tracks(List rows, {bool musicKit = false, String? playlist}) {
     final tracks = <Entry>[];
     for (final m in rows) {
       final seconds = m['seconds'];
+      final id = m['id'];
       if (seconds is! num ||
           !seconds.isFinite ||
           seconds.round() <= 0 ||
-          m['id'] is! String ||
-          (m['id'] as String).isEmpty) {
+          id is! String ||
+          id.trim().isEmpty ||
+          (musicKit && id == '0')) {
         continue;
       }
-      tracks.add(
-        Entry(
-          Song(
-            id: newId(),
-            title: _label(m['title'], 'Untitled'),
-            artist: _label(m['artist'], 'Unknown artist'),
-            album: m['album'] as String?,
-            source: source,
-            appleMusicId: m['id'],
-            duration: Duration(seconds: seconds.round()),
-          ),
-        ),
+      final song = Song(
+        id: newId(),
+        title: _label(m['title'], 'Untitled'),
+        artist: _label(m['artist'], 'Unknown artist'),
+        album: m['album'] as String?,
+        source: source,
+        appleMusicId: id,
+        duration: Duration(seconds: seconds.round()),
       );
+      // A built-in iOS row already identifies a MusicKit song. Apple's
+      // system picker instead returns a MediaPlayer persistent ID.
+      final selection = musicKit
+          ? MusicKitSelection(
+              id,
+              playlistId: playlist,
+              rating: m['rating'] as String?,
+            )
+          : null;
+      tracks.add(Entry(song, const [], '', selection));
     }
     return tracks;
   }
@@ -160,8 +168,12 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
   }
 
   @override
-  Future<Uint8List?> artwork(String id) async =>
-      await _call('artwork', {'id': id}) as Uint8List?;
+  Future<Uint8List?> artwork(String id, {String? librarySongId}) async =>
+      await _call('artwork', {
+            'id': id,
+            if (librarySongId != null) 'librarySongId': librarySongId,
+          })
+          as Uint8List?;
 
   @override
   Future<MusicPage> browse({
@@ -175,7 +187,11 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
       'offset': offset,
     }, seconds: 30);
     return (
-      tracks: _tracks(result['tracks'] as List),
+      tracks: _tracks(
+        result['tracks'] as List,
+        musicKit: !kIsWeb,
+        playlist: playlist,
+      ),
       playlists: [
         for (final list in result['playlists'] as List)
           (
@@ -188,14 +204,18 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
     );
   }
 
-  // The picker supplies a MediaPlayer ID. MusicKit can still locate the
-  // recording in the authorized library if that ID no longer resolves.
+  // Every preflight, cue preview, live queue and transition uses this reference.
   Map<String, Object> _reference(Entry entry) {
     final song = entry.song;
     return {
       'id': trackId(entry) ?? (throw const LibraryIssue('missing')),
       if (!kIsWeb) ...{
-        if (entry.librarySongId != null) 'librarySongId': entry.librarySongId!,
+        if (entry.recording case final selection?) ...{
+          'librarySongId': selection.id,
+          if (selection.rating case final rating?) 'libraryRating': rating,
+          if (selection.playlistId case final playlistId?)
+            'libraryPlaylistId': playlistId,
+        },
         'title': song.title,
         'artist': song.artist,
         'album': song.album ?? '',

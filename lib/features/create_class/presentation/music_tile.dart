@@ -66,6 +66,12 @@ class _MusicTileState extends State<MusicTile> {
   @override
   Widget build(BuildContext context) {
     final s = widget.entry.song;
+    final recording = widget.entry.recording;
+    final version = [
+      if (recording?.rating case final rating?) rating,
+      if (recording != null && (s.album?.trim().isNotEmpty ?? false))
+        s.album!.trim(),
+    ].join(' · ');
     return Semantics(
       button: true,
       selected: widget.order != null,
@@ -108,6 +114,13 @@ class _MusicTileState extends State<MusicTile> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13, color: muted),
                     ),
+                    if (version.isNotEmpty)
+                      Text(
+                        version,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: aqua),
+                      ),
                   ],
                 ),
               ),
@@ -169,7 +182,10 @@ class _TrackArtworkState extends State<TrackArtwork> {
   late final Future<Uint8List?>? artwork =
       widget.entry.song.appleMusicId == null
       ? null
-      : widget.device?.artwork(widget.entry.song.appleMusicId!);
+      : widget.device?.artwork(
+          widget.entry.song.appleMusicId!,
+          librarySongId: widget.entry.librarySongId,
+        );
 
   @override
   Widget build(BuildContext context) {

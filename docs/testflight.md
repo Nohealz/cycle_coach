@@ -2,6 +2,8 @@
 
 For the new library and playback changes, also run the [class file and interruption checks](class-files-and-music.md#iphone-acceptance-checks) on an actual device.
 
+After a build is available to testers, see [iPhone update notices](updates.md) to announce it on the next fresh app launch.
+
 ## Windows to TestFlight
 
 1. Rehearse locally in the [phone preview](../README.md#local-iphone-preview-on-windows) and run the Flutter and Node checks from the README. The preview needs no Apple credentials.

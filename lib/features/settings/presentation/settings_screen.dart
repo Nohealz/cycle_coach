@@ -207,34 +207,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
     );
   }
 
-  // Let the tile finish growing so the scroll range includes its new content.
-  // A second tap or a user scroll takes precedence over automatic movement.
-  int _expansion = 0;
-
-  Future<void> _showPanel(BuildContext panel, bool open) async {
-    final ticket = ++_expansion;
-    if (!open) return;
-    final position = Scrollable.of(panel).position;
-    final before = position.pixels;
-    final duration = AppMotion.duration(panel, AppMotion.control);
-    await Future<void>.delayed(AppMotion.duration(panel, AppMotion.expand));
-    await WidgetsBinding.instance.endOfFrame;
-    if (!panel.mounted ||
-        ticket != _expansion ||
-        position.pixels != before ||
-        position.isScrollingNotifier.value) {
-      return;
-    }
-    final tall = panel.size!.height > position.viewportDimension;
-    await Scrollable.ensureVisible(
-      panel,
-      alignmentPolicy: tall
-          ? ScrollPositionAlignmentPolicy.explicit
-          : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-      duration: duration,
-      curve: Curves.easeOutCubic,
-    );
-  }
+  final _panelScroll = ExpansionScroll();
 
   Widget group(
     String title,
@@ -254,7 +227,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
             duration: AppMotion.duration(panel, AppMotion.expand),
             curve: AppMotion.ease,
           ),
-          onExpansionChanged: (open) => _showPanel(panel, open),
+          onExpansionChanged: (open) => _panelScroll.reveal(panel, open),
           shape: const Border(),
           collapsedShape: const Border(),
           tilePadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -616,7 +589,8 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                   builder: (panel) => ExpansionTile(
                     key: const PageStorageKey('Troubleshooting'),
                     title: const Text('Troubleshooting'),
-                    onExpansionChanged: (open) => _showPanel(panel, open),
+                    onExpansionChanged: (open) =>
+                        _panelScroll.reveal(panel, open),
                     expansionAnimationStyle: AnimationStyle(
                       duration: AppMotion.duration(panel, AppMotion.expand),
                       curve: AppMotion.ease,

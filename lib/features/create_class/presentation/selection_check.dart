@@ -71,7 +71,15 @@ class _SelectionCheckState extends State<_SelectionCheck> {
     }
     while (index < widget.songs.length) {
       final song = widget.songs[index];
-      final candidate = copyId == null ? song : song.withLibrarySongId(copyId);
+      final candidate = copyId == null
+          ? song
+          : song.withLibrarySongId(
+              copyId,
+              rating: previous?.copies
+                  .where((c) => c.id == copyId)
+                  .firstOrNull
+                  ?.rating,
+            );
       LibraryIssue? failure;
       if (candidate.song.source == widget.music.source) {
         try {

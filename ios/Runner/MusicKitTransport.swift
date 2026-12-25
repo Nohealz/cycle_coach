@@ -19,9 +19,11 @@ struct LibraryRecording: Hashable {
   let artist: String
   let album: String
   let seconds: TimeInterval
-  // An explicit choice is an opaque MusicKit library ID. Keep the original
-  // picker ID for artwork and never silently substitute a different copy.
+  // The MusicKit browser and explicit copy chooser pin a specific recording.
+  // Only system picker and legacy rows may fall back to a unique metadata match.
   var selectedID: String? = nil
+  var playlistID: String? = nil
+  var rating: String? = nil
   var lookupID: String { selectedID ?? id }
 
   private func normalized(_ text: String) -> String {
@@ -36,6 +38,7 @@ struct LibraryRecording: Hashable {
   // the ID alone if another song has taken its place.
   func identifies(_ other: LibraryRecording) -> Bool {
     lookupID == other.id && sameLength(other)
+      && (rating == nil || other.rating == nil || rating == other.rating)
       && (title == "Untitled" || normalized(title) == normalized(other.title))
       && (artist == "Unknown artist" || normalized(artist) == normalized(other.artist))
   }
@@ -75,19 +78,27 @@ struct LibraryRecording: Hashable {
   }
 }
 
-private extension LibraryRecording {
+extension LibraryRecording {
   init(_ row: [String: Any]) throws {
     guard let id = row["id"] as? String, !id.isEmpty,
           let title = row["title"] as? String, let artist = row["artist"] as? String,
           let seconds = (row["seconds"] as? NSNumber)?.doubleValue, seconds.isFinite, seconds > 0
     else { throw TransportError.missing }
     self.init(id: id, title: title, artist: artist, album: row["album"] as? String ?? "", seconds: seconds)
-    if let chosen = row["librarySongId"] as? String, !chosen.isEmpty { selectedID = chosen }
+    if let chosen = row["librarySongId"] as? String {
+      guard !chosen.isEmpty, chosen != "0" else { throw TransportError.missing }
+      selectedID = chosen
+      playlistID = row["libraryPlaylistId"] as? String
+      if let value = row["libraryRating"] as? String, value == "Clean" || value == "Explicit" {
+        rating = value
+      }
+    }
   }
 
   init(_ song: MusicKit.Song) {
     self.init(id: song.id.rawValue, title: song.title, artist: song.artistName,
               album: song.albumTitle ?? "", seconds: song.duration ?? 0)
+    if song.coachRating != "Unrated" { rating = song.coachRating }
   }
 }
 
@@ -108,11 +119,7 @@ private struct LibraryFailure: Error {
       album = song.albumTitle ?? ""
       seconds = song.duration ?? 0
       playable = song.playParameters != nil && !identifier.isEmpty && identifier != "0"
-      switch song.contentRating {
-      case .some(.explicit): rating = "Explicit"
-      case .some(.clean): rating = "Clean"
-      default: rating = "Unrated"
-      }
+      rating = song.coachRating
       added = song.libraryAddedDate?.timeIntervalSince1970
     }
 
@@ -138,6 +145,12 @@ private struct LibraryFailure: Error {
 
 /// Only query the authorized on-device library, never the Apple Music catalog.
 actor LibraryResolver {
+  private let browser: MusicKitBrowser
+
+  init(browser: MusicKitBrowser) {
+    self.browser = browser
+  }
+
   private var checked: [LibraryRecording: (song: MusicKit.Song, time: TimeInterval)] = [:]
 
   func song(_ reference: LibraryRecording, checking: Bool = false) async throws -> MusicKit.Song {
@@ -173,7 +186,17 @@ actor LibraryResolver {
       status = "failed (code \((error as NSError).code))"
     }
 
-    let summary = "Direct lookup (\(origin)) — \(status)."
+    var summary = "Direct lookup (\(origin)) - \(status)."
+    if let playlist = reference.playlistID {
+      do {
+        if let song = try await browser.exactSong(in: playlist, matching: reference) {
+          return song
+        }
+        summary += " No playable exact ID in playlist."
+      } catch {
+        summary += " Playlist unavailable."
+      }
+    }
     var lookup = MusicLibraryRequest<MusicKit.Song>()
     lookup.filter(text: reference.title)
     let songs: [MusicKit.Song]
@@ -210,7 +233,8 @@ actor LibraryResolver {
 @MainActor
 final class MusicKitTransport {
   private let player = ApplicationMusicPlayer.shared
-  private let resolver = LibraryResolver()
+  private let browser = MusicKitBrowser()
+  private lazy var resolver = LibraryResolver(browser: browser)
   private struct Track {
     let occurrence: String
     let duration: TimeInterval
@@ -426,6 +450,18 @@ final class MusicKitTransport {
   func handle(_ method: String, _ args: [String: Any], reply: @escaping FlutterResult) async {
     do {
       switch method {
+      case "browse":
+        let page = try await browser.browse(
+          query: args["query"] as? String ?? "",
+          playlistID: args["playlist"] as? String,
+          offset: max(0, args["offset"] as? Int ?? 0))
+        reply(page.result)
+        return
+      case "artwork":
+        guard let id = args["librarySongId"] as? String,
+              let image = try? await browser.artwork(for: id) else { reply(nil); return }
+        reply(FlutterStandardTypedData(bytes: image))
+        return
       case "available":
         _ = try await resolver.song(LibraryRecording(args), checking: true)
         reply(true)
@@ -458,6 +494,10 @@ final class MusicKitTransport {
     } catch let failure as LibraryFailure {
       reply(FlutterError(code: failure.reason.rawValue, message: nil, details: failure.details))
     } catch {
+      if method == "browse" {
+        reply(FlutterError(code: "browse_failed", message: nil, details: nil))
+        return
+      }
       let code = (error as? TransportError)?.rawValue ?? "prepare_failed"
       let detail = "MusicKit \(method) failed (code \((error as NSError).code))."
       reply(FlutterError(code: code, message: nil, details: ["summary": detail]))
