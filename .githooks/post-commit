@@ -1,0 +1,7 @@
+#!/bin/sh
+# A path-only commit uses a temporary index. Refresh the regular index only
+# if it still holds the parent file and the working copy matches the commit.
+git diff --cached --quiet -- pubspec.yaml && exit 0
+git diff --quiet HEAD -- pubspec.yaml || exit 0
+git diff --cached --quiet HEAD^ -- pubspec.yaml || exit 0
+git add -- pubspec.yaml

@@ -47,6 +47,8 @@ Each port and browser profile has its own saved classes. Use Classes → backup 
 
 ## Development
 
+After cloning, run `git config --local core.hooksPath .githooks` once to enable versioning for this checkout. Each regular commit increments the patch in `pubspec.yaml` (for example, `0.4.1` to `0.4.2`). Stage a higher version for a planned release such as `0.5.0` and the hook keeps it. If Git pauses an automatic merge for versioning, finish with `git commit --no-edit` to include the bump in the merge commit. Check the version before pushing commits made outside this checkout or with hooks disabled. Codemagic assigns a separate build number on every run.
+
 The local verification setup used Flutter 3.38.0-0.2.pre with Dart 3.10 beta on Windows and Node 24. Use a compatible Flutter SDK with Dart 3.9.2 or newer and the checked-in lockfile. For Codemagic, use a stable Flutter release with [UIScene and the implicit engine delegate](https://docs.flutter.dev/release/breaking-changes/uiscenedelegate), preferably 3.41 or newer. Run from this directory.
 
 ```sh

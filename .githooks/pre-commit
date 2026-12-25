@@ -1,0 +1,51 @@
+#!/bin/sh
+set -eu
+
+# Advance the release in the same commit. Codemagic owns the build number.
+git rev-parse --verify -q HEAD >/dev/null || exit 0
+if [ "${1:-}" != "--merge" ] && ! git rev-parse --verify -q MERGE_HEAD >/dev/null; then
+    git diff --cached --quiet && exit 0
+fi
+
+version() {
+    git show "$1:pubspec.yaml" | awk '/^version:/ { print $2 }'
+}
+
+previous=$(version HEAD)
+staged=$(version "")
+next=$(awk -v old="$previous" -v new="$staged" 'BEGIN {
+    format = "^[0-9]+[.][0-9]+[.][0-9]+$"
+    if (old !~ format || new !~ format) exit 1
+    split(old, a, /[.]/)
+    split(new, b, /[.]/)
+    # Keep a manually staged release or a bump from an interrupted commit.
+    for (i = 1; i <= 3; i++) {
+        if (b[i] < a[i]) exit 1
+        if (b[i] > a[i]) { print new; exit }
+    }
+    printf "%d.%d.%d", a[1], a[2], a[3] + 1
+}') || {
+    echo "Expected a major.minor.patch version at least as high as $previous in pubspec.yaml." >&2
+    exit 1
+}
+[ "$staged" = "$next" ] && exit 0
+
+# Git constructs the automatic merge tree before invoking pre-merge-commit.
+# Finish through git commit so the version is recorded in the merge itself.
+if [ "${1:-}" = "--merge" ]; then
+    echo "Run git commit --no-edit to finish the merge with version $next." >&2
+    exit 1
+fi
+
+# Never pull unrelated working changes into a commit.
+if ! git diff --quiet -- pubspec.yaml; then
+    echo "Unstaged pubspec.yaml changes left untouched. Stage the version bump separately or stash those edits." >&2
+    exit 1
+fi
+
+temp=$(mktemp)
+trap 'rm -f "$temp"' EXIT
+sed "s/^version:[[:blank:]]*[0-9.][0-9.]*/version: $next/" pubspec.yaml > "$temp"
+cat "$temp" > pubspec.yaml
+git add -- pubspec.yaml
+echo "Cycle Coach $previous -> $next"
