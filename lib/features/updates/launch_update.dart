@@ -32,17 +32,29 @@ class UpdateCheckResult {
   const UpdateCheckResult({
     required this.testFlight,
     this.listedVersion,
+    this.installedAhead = false,
     this.requiredUpdate,
   });
 
   final bool testFlight;
   final String? listedVersion;
+  final bool installedAhead;
   final LaunchUpdate? requiredUpdate;
 
   String get summary {
     final store = testFlight ? 'TestFlight' : 'App Store';
     if (requiredUpdate != null) {
       return '$store update required after this class.';
+    }
+    if (testFlight) {
+      if (installedAhead) {
+        return 'Your installed build is newer than the last TestFlight sync. '
+            'Check again in a few minutes.';
+      }
+      if (listedVersion == null) {
+        return 'The last TestFlight sync found no available build.';
+      }
+      return 'Last TestFlight sync showed $listedVersion. No newer compatible version found.';
     }
     if (listedVersion == null) return '$store checked. No release available.';
     return '$store lists $listedVersion. No newer compatible version found.';
@@ -146,8 +158,7 @@ class LaunchUpdate {
             });
       final service = beta ? 'TestFlight update feed' : 'App Store';
       step = 'contacting the $service';
-      LaunchUpdate? result;
-      String? listedVersion;
+      final UpdateCheckResult report;
       try {
         final response = await client
             .get(url, headers: const {'Cache-Control': 'no-cache'})
@@ -159,17 +170,16 @@ class LaunchUpdate {
         }
         step = 'validating the $service response';
         final release = _parse(response, beta);
-        if (release != null) {
-          result = evaluate(
+        if (release == null) {
+          report = UpdateCheckResult(testFlight: beta);
+        } else {
+          report = evaluate(
             release,
             testFlight: beta,
             installed: package.version,
             installedBuild: package.buildNumber,
             os: os,
           );
-          listedVersion = beta
-              ? "${release['latest']} (${release['build']})"
-              : release['latest'] as String;
         }
       } catch (_) {
         // A failed refresh cannot revoke a recent, verified requirement.
@@ -179,19 +189,14 @@ class LaunchUpdate {
             final data = jsonDecode(cached) as Map;
             if (data['key'] == key &&
                 _timestamp(data['until']).isAfter(DateTime.now().toUtc())) {
-              final required = evaluate(
+              final cachedReport = evaluate(
                 data,
                 testFlight: beta,
                 installed: package.version,
                 installedBuild: package.buildNumber,
                 os: os,
               );
-              if (required != null) {
-                return UpdateCheckResult(
-                  testFlight: beta,
-                  requiredUpdate: required,
-                );
-              }
+              if (cachedReport.requiredUpdate != null) return cachedReport;
             }
           }
         } catch (_) {
@@ -201,6 +206,7 @@ class LaunchUpdate {
       }
       // Bound even a slow preference write so startup always has a deadline.
       try {
+        final result = report.requiredUpdate;
         if (result != null) {
           await prefs
               .setString(
@@ -220,11 +226,7 @@ class LaunchUpdate {
       } catch (_) {
         // A storage failure must not override a successful store response.
       }
-      return UpdateCheckResult(
-        testFlight: beta,
-        listedVersion: listedVersion,
-        requiredUpdate: result,
-      );
+      return report;
     } on UpdateCheckFailure {
       rethrow;
     } on TimeoutException {
@@ -292,7 +294,7 @@ class LaunchUpdate {
     return date;
   }
 
-  static LaunchUpdate? evaluate(
+  static UpdateCheckResult evaluate(
     Map release, {
     required bool testFlight,
     required String installed,
@@ -310,18 +312,27 @@ class LaunchUpdate {
         (testFlight && (build is! int || build < 1 || current == null))) {
       throw const FormatException('Invalid version');
     }
-    if (_compare(os, minOS) < 0) return null;
+    // Compare once for both the update gate and the Settings message.
+    // An install from TestFlight can precede the next published feed.
     final order = _compare(installed, latest);
-    if (order > 0 || (order == 0 && (!testFlight || current! >= build))) {
-      return null;
-    }
-    return LaunchUpdate(
+    final installedOrder = order == 0 && testFlight
+        ? current!.compareTo(build as int)
+        : order;
+    final listing = LaunchUpdate(
       version: latest,
       testFlight: testFlight,
       build: testFlight ? build : null,
       validUntil: release['until'] == null
           ? null
           : _timestamp(release['until']),
+    );
+    return UpdateCheckResult(
+      testFlight: testFlight,
+      listedVersion: listing.label,
+      installedAhead: installedOrder > 0,
+      requiredUpdate: installedOrder < 0 && _compare(os, minOS) >= 0
+          ? listing
+          : null,
     );
   }
 

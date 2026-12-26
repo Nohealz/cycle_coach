@@ -14,9 +14,7 @@ class LaunchGate extends ConsumerStatefulWidget {
   ConsumerState<LaunchGate> createState() => _LaunchGateState();
 }
 
-class _LaunchGateState extends ConsumerState<LaunchGate>
-    with WidgetsBindingObserver {
-  bool backgrounded = false;
+class _LaunchGateState extends ConsumerState<LaunchGate> {
   bool exitPreview = false;
   late final router = ref.read(appRouterProvider).routerDelegate;
   bool waitingForDraft = false;
@@ -34,32 +32,18 @@ class _LaunchGateState extends ConsumerState<LaunchGate>
   void initState() {
     super.initState();
     router.addListener(routeChanged);
-    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
     router.removeListener(routeChanged);
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused) {
-      backgrounded = true;
-    } else if (state == AppLifecycleState.resumed && backgrounded) {
-      backgrounded = false;
-      if (ref.read(updateChecksEnabled) &&
-          !ref.read(launchUpdateProvider).isLoading) {
-        ref.invalidate(launchUpdateProvider);
-      }
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
+    // The root ProviderScope keeps the first lookup for this app launch.
+    // Only explicit retries here or in Settings should refresh it.
     final result = ref.watch(launchUpdateProvider);
     // Riverpod keeps the last success on errors. Respect a beta withdrawal
     // deadline even if several consecutive rechecks fail.

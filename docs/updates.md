@@ -1,12 +1,12 @@
 # Required iPhone updates
 
-Release builds check at launch and when the app returns from the background. **Settings → About Cycle Coach → Check for updates** shows the result and retries immediately. A newer compatible version opens a blocking screen with **Open TestFlight** or **Open App Store** and **Check again**. The user completes installation in Apple's app.
+Release builds check automatically once per fresh launch, before showing the home screen. Switching apps, locking the phone, and returning from TestFlight do not trigger another check. If iOS terminates the app in the background, reopening it counts as a fresh launch. **Settings → About Cycle Coach → Check for updates** shows the result and retries immediately. A newer compatible version opens a blocking screen with **Open TestFlight** or **Open App Store** and **Check again**. The user completes installation in Apple's app.
 
-An active or paused class, an open class editor and a transfer can finish first. The app checks while they are open and applies a pending requirement when they close. There is no in-app postponement button on the iPhone.
+Leaving for the store and returning without installing keeps the required-update screen in place. **Check again** explicitly refreshes availability if the release changes or is withdrawn. If a manual Settings check finishes during a class, in an open draft or during a file transfer, the app waits until that activity ends before enforcing the update. A paused class still counts as active.
 
 ## Troubleshoot an iPhone check
 
-Open **Settings → About Cycle Coach → Check for updates**. A successful check names the store and the latest listed release, even when the installed version is current. After an error, tap the row to retry and note the exact message. On iOS 17.4 and later the app asks [AppDistributor.current](https://developer.apple.com/documentation/marketplacekit/appdistributor/current) for the installation source. Older devices and failed distributor requests use a verified StoreKit app transaction. An unknown source never defaults to TestFlight.
+Open **Settings → About Cycle Coach → Check for updates**. The TestFlight result comes from the last synced build for the internal group. A direct install can be newer while the feed catches up. In that case Settings explains the delay and never offers a downgrade. Tap the row to refresh the result. After an error, tap the row to retry and note the exact message. On iOS 17.4 and later the app asks [AppDistributor.current](https://developer.apple.com/documentation/marketplacekit/appdistributor/current) for the installation source. Older devices and failed distributor requests use a verified StoreKit app transaction. An unknown source never defaults to TestFlight.
 
 - For an installation or storefront error, the app could not select the right store. Record the installed version, iOS version and message.
 - For a TestFlight network or HTTP error, check the [feed](https://raw.githubusercontent.com/Nohealz/cycle_coach/ios-updates/updates/ios.json) in Safari on the same phone. For an expiry error, check the device clock and the feed's `validUntil`.
@@ -34,4 +34,5 @@ Open **Settings → About Cycle Coach → Check for updates**. A successful chec
 
 - Run `flutter test --no-pub test/launch_update_test.dart` and `node --test test/testflight_feed.test.mjs`. The tests use mock store responses and need no Apple credentials.
 - The [silent preview](http://127.0.0.1:8743/?update=required) shows the required screen with an exit button reserved for previews.
-- On iPhone, try a cold launch, background return, return from TestFlight without installing, and a newer build of the same version. Check that the latest installed build opens normally. Test offline, during a paused class, while editing an unsaved class and while opening a shared file.
+- On iPhone, leave an older build open while a compatible release becomes available. Switch away and back and verify that the current screen stays usable. Quit and reopen the app. The update screen should now appear before Home, including for a newer build of the same TestFlight version.
+- Return from TestFlight without installing and verify that the block remains. After installing the update, verify that a fresh launch opens normally. Test offline startup, a paused class, an unsaved draft and a shared file.

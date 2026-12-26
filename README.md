@@ -39,7 +39,7 @@ Check [music playback, file sharing and Class Focus](docs/class-files-and-music.
 
 ## iPhone updates
 
-Release builds check on launch and return from the background. **Settings → About Cycle Coach → Check for updates** shows the last result and lets you retry. A newer compatible release must be installed to continue. Finish an open class, draft or transfer first. Follow the [one-time TestFlight setup](docs/updates.md) before distributing a build with automatic checks.
+The iPhone app checks for updates automatically only on a fresh launch. A newer compatible release must be installed before continuing. Returning to an open app keeps your place without another check. **Settings → About Cycle Coach → Check for updates** shows the last result and lets you check manually. A class, draft or transfer can finish before a manual check blocks access. Follow the [one-time TestFlight setup](docs/updates.md) before distributing a build with automatic checks.
 
 ## Local iPhone preview on Windows
 

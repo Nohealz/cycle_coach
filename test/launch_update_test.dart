@@ -45,7 +45,7 @@ LaunchUpdate? decide(
   installed: installed,
   installedBuild: build,
   os: '17.5',
-);
+).requiredUpdate;
 
 void main() {
   useTestFonts();
@@ -191,7 +191,53 @@ void main() {
         ),
       );
       expect(report.requiredUpdate, isNull);
-      expect(report.summary, contains('TestFlight lists 0.4.9 (40)'));
+      expect(
+        report.summary,
+        contains('Last TestFlight sync showed 0.4.9 (40)'),
+      );
+    },
+  );
+
+  test(
+    'a direct install can lead the TestFlight feed until the next sync',
+    () async {
+      PackageInfo.setMockInitialValues(
+        appName: 'Cycle Coach',
+        packageName: _bundle,
+        version: '0.4.9',
+        buildNumber: '23',
+        buildSignature: '',
+      );
+      Future<UpdateCheckResult> sync(String latest, int build) =>
+          LaunchUpdate.check(
+            client: MockClient(
+              (_) async => http.Response(
+                jsonEncode({
+                  ...feed,
+                  'testflight': {...beta, 'latest': latest, 'build': build},
+                }),
+                200,
+              ),
+            ),
+          );
+      for (final (version, build) in [
+        ('0.4.8', 22),
+        ('0.4.8', 99),
+        ('0.4.9', 22),
+      ]) {
+        final report = await sync(version, build);
+        expect(report.requiredUpdate, isNull);
+        expect(report.summary, contains('newer than the last TestFlight sync'));
+        expect(report.summary, isNot(contains('$version ($build)')));
+      }
+      final current = await sync('0.4.9', 23);
+      expect(
+        current.summary,
+        contains('Last TestFlight sync showed 0.4.9 (23)'),
+      );
+      expect(current.requiredUpdate, isNull);
+      expect((await sync('0.4.9', 24)).requiredUpdate?.label, '0.4.9 (24)');
+      expect((await sync('0.4.10', 1)).requiredUpdate?.label, '0.4.10 (1)');
     },
   );
 
@@ -378,32 +424,73 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  // A Settings check may finish after the instructor starts another task.
+  // Trigger the same explicit refresh without requiring Settings to be open.
+  Future<void> manualCheck(WidgetTester t) async {
+    final container = ProviderScope.containerOf(t.element(find.byType(App)));
+    container.invalidate(launchUpdateProvider);
+    await t.pumpAndSettle();
+  }
+
   testWidgets(
-    'check on launch and each foreground, not navigation or transient focus loss',
+    'returning to an open app never checks again, but a fresh launch does',
     (t) async {
       var count = 0;
-      await launchWith(t, () async => ++count > 1 ? _required : null);
+      Future<LaunchUpdate?> lookup() async => ++count > 1 ? _required : null;
+      await launchWith(t, lookup);
+      expect(count, 1);
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await t.pageBack();
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pumpAndSettle();
-      expect(count, 1);
       await resume(t);
+      await resume(t);
+      expect(count, 1);
+      expect(find.text('Classes'), findsOneWidget);
+      expect(find.text('Update required'), findsNothing);
+
+      // Dispose the application scope just as a terminated process would.
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+      await launchWith(t, lookup);
       expect(count, 2);
       expect(find.text('Update required'), findsOneWidget);
       expect(find.text('Classes'), findsNothing);
       await tap(t, 'Open TestFlight');
       expect(find.textContaining('manually'), findsOneWidget);
       await resume(t);
-      expect(count, 3);
+      expect(count, 2);
       expect(find.text('Update required'), findsOneWidget);
       expect(find.text('Remind me next launch'), findsNothing);
       expect(find.text('Exit update preview'), findsNothing);
       expect(calls, ['open']);
     },
   );
+
+  testWidgets('a cold start waits for one check before showing any classes', (
+    t,
+  ) async {
+    var count = 0;
+    final pending = Completer<LaunchUpdate?>();
+    await launchWith(t, () {
+      count++;
+      return pending.future;
+    });
+    expect(find.text('Classes'), findsNothing);
+    await resume(t);
+    expect(count, 1);
+    pending.complete(const LaunchUpdate(version: '1.1.0', testFlight: false));
+    await t.pumpAndSettle();
+    expect(find.text('Classes'), findsNothing);
+    expect(find.text('Update required'), findsOneWidget);
+    expect(find.text('Open App Store'), findsOneWidget);
+    await resume(t);
+    expect(count, 1);
+    expect(find.text('Update required'), findsOneWidget);
+  });
+
   testWidgets(
     'a mandatory launch blocks until an authoritative recheck clears it',
     (t) async {
@@ -420,14 +507,14 @@ void main() {
       expect(find.text('Classes'), findsOneWidget);
     },
   );
-  testWidgets('defer an update until the live or paused session has ended', (
-    t,
-  ) async {
+  testWidgets('a manual check waits for the current class to end', (t) async {
     var count = 0;
     await launchWith(t, () async => ++count == 1 ? null : _required);
     await tap(t, 'Classes');
     await tap(t, 'Play');
     await resume(t);
+    expect(count, 1);
+    await manualCheck(t);
     expect(count, 2);
     expect(find.text('Update required'), findsNothing);
     expect(find.text('Play'), findsOneWidget);
@@ -437,13 +524,18 @@ void main() {
     expect(find.text('Update required'), findsOneWidget);
   });
   testWidgets(
-    'a resume check preserves the open editor until the draft closes',
+    'an explicit update check respects an open draft across app switches',
     (t) async {
       var count = 0;
       await launchWith(t, () async => ++count == 1 ? null : _required);
       await tap(t, 'Create Class');
       await t.enterText(find.byType(TextField).first, 'My draft');
       await resume(t);
+      expect(count, 1);
+      expect(find.text('My draft'), findsOneWidget);
+      await manualCheck(t);
+      await resume(t);
+      expect(count, 2);
       expect(find.text('My draft'), findsOneWidget);
       expect(find.text('Update required'), findsNothing);
       await t.pageBack();
@@ -453,7 +545,7 @@ void main() {
     },
   );
   testWidgets(
-    'a file transfer may finish before enforcing a foreground update',
+    'a manual check respects a transfer without a new check on resume',
     (t) async {
       var count = 0;
       await launchWith(t, () async => ++count == 1 ? null : _required);
@@ -463,6 +555,9 @@ void main() {
           .read(activityProvider.notifier)
           .transfer(() => finish.future);
       await resume(t);
+      expect(count, 1);
+      await manualCheck(t);
+      expect(count, 2);
       expect(find.text('Classes'), findsOneWidget);
       finish.complete();
       await transfer;
@@ -499,7 +594,10 @@ void main() {
     expect(find.textContaining('Tap to retry.'), findsOneWidget);
     await tap(t, 'Check for updates');
     expect(count, 3);
-    expect(find.textContaining('TestFlight lists 0.4.9 (40)'), findsOneWidget);
+    expect(
+      find.textContaining('Last TestFlight sync showed 0.4.9 (40)'),
+      findsOneWidget,
+    );
   });
 
   testWidgets(
@@ -517,6 +615,8 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Classes'), findsOneWidget);
       response.complete(http.Response(jsonEncode(feed), 200));
+      await resume(t);
+      expect(count, 1);
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await tap(t, 'About Cycle Coach');
