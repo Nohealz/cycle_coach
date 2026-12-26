@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "bundle": "com.electrotraide.cycle-coach",
+  "validUntil": "2026-12-27T12:00:00.000Z",
+  "testflight": {
+    "latest": "0.4.5",
+    "build": 19,
+    "minOS": "16.0",
+    "expiresAt": "2027-03-26T06:25:53.000Z"
+  }
+}
