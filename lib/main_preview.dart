@@ -25,22 +25,15 @@ void main() {
 Widget previewApp(PreviewLibrary library, {String? update}) => ProviderScope(
   overrides: [
     musicProvider.overrideWithValue(library),
-    if (update != null)
-      launchUpdateProvider.overrideWith((_) {
-        final level = UpdateLevel.values
-            .where((e) => e.name == update)
-            .firstOrNull;
-        if (level == null) return null;
-        return LaunchUpdate(
-          level: level,
+    if (update == 'required')
+      launchUpdateProvider.overrideWith(
+        (_) => const LaunchUpdate(
           version: '0.5.0',
           build: 42,
           testFlight: true,
           preview: true,
-          notes:
-              'Fold a section in the class builder to see the rest of your ride. Song and cue totals stay visible.',
-        );
-      }),
+        ),
+      ),
     rehearsalTimeProvider.overrideWithValue(library.clock.now),
   ],
   child: App(

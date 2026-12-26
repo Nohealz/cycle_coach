@@ -1,38 +1,27 @@
-# iPhone update notices
+# Required iPhone updates
 
-An iPhone release build checks [the public notice file](../updates/ios.json) once at startup. Only a fresh launch starts another check. Returning from another app, visiting Settings or opening a class uses the existing result. The entire check has a 2.5 second deadline. Offline launches, unreadable data, incompatible iOS versions and unknown store environments all let the user continue. An instructor already running a class will never see a new prompt.
+Release builds check at launch and when the app returns from the background. **Settings → About Cycle Coach → Check for updates** shows the result and retries immediately. A newer compatible version opens a blocking screen with **Open TestFlight** or **Open App Store** and **Check again**. The user completes installation in Apple's app.
 
-## Announce a release
+An active or paused class, an open class editor and a transfer can finish first. The app checks while they are open and applies a pending requirement when they close. There is no in-app postponement button on the iPhone.
 
-1. Confirm the update is installable by the audience first. For TestFlight, check the version, build number and expiration in TestFlight. All beta users see the same notice, so wait until all intended groups can install the build. A successful Codemagic upload alone is insufficient.
-2. In [updates/ios.json](../updates/ios.json), replace the appropriate `null` with the release details. Keep the other channel unchanged. The example below uses fictional numbers and a sample expiry. Use the actual version and Codemagic build from TestFlight, even if the repository has advanced since.
-3. Publish that file on `main`. The next fresh launch reads the new notice once the GitHub cache refreshes. To withdraw a notice, change its channel back to `null`. This data change doesn't require a new iPhone build. The first app build that contains the checker needs to be installed normally.
+## One-time setup for the internal TestFlight group
 
-```json
-{
-  "schema": 1,
-  "bundle": "com.electrotraide.cycle-coach",
-  "testflight": {
-    "latest": "0.5.0",
-    "build": 42,
-    "prompt": "recommended",
-    "minOS": "16.0",
-    "expiresAt": "2027-02-01T00:00:00Z",
-    "notes": "Fold a section to see the rest of your ride."
-  },
-  "appStore": null
-}
-```
+1. Use the existing Cycle Coach App Store Connect record, app ID `6755092147` and bundle `com.electrotraide.cycle-coach`. The supported audience is the internal group **CB CycleCoach Beta**. All devices running a TestFlight build receive the same release metadata. Keep everyone using these builds in that audience. Before adding another group or external testers, ensure the release is installable by everyone or implement separate audience checks.
+2. Configure an [App Store Connect API key](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api) with the least access needed to read Cycle Coach beta groups, builds and build details. Prefer an individual key for a user limited to this app. Keep signing keys, MusicKit keys and App Store Connect keys separate.
+3. In [GitHub Actions secrets](https://github.com/Nohealz/cycle_coach/settings/secrets/actions), save `ASC_KEY_ID` and `ASC_PRIVATE_KEY` (the entire multiline .p8 content). For a team key also set `ASC_ISSUER_ID`. For an individual key leave the issuer secret unset. Never place a private key in the repo, the app or a chat. To change the group name, set the Actions **variable** `CYCLE_COACH_BETA_GROUP`.
+4. Allow GitHub Actions to write the dedicated `ios-updates` branch. Keep Codemagic triggers limited to the desired app source branches. This generated branch contains a single public JSON file. Configure no publishing triggers for it.
+5. Once the workflow is on `main`, open [Sync TestFlight availability](https://github.com/Nohealz/cycle_coach/actions/workflows/testflight-updates.yml), select **Run workflow** on `main` and inspect the [generated feed](https://raw.githubusercontent.com/Nohealz/cycle_coach/ios-updates/updates/ios.json). Confirm that `latest` and `build` match a build installable by that group. A null `testflight` means no eligible build was found. Check for a group name mismatch, missing key permissions, or Apple processing if something is unexpected.
+6. Distribute an iOS build containing this checker using [the beta checklist](testflight.md). Install it once via TestFlight. Older binaries still read the [legacy notice](../updates/ios.json) on `main`. Keep that file available for them. This build needs no manual release announcements.
 
-- **Recommended** is the default. The user can open TestFlight or the App Store, or choose **Remind me next launch**.
-- **Optional** uses `"prompt": "optional"` for a Home banner. Tap the banner to read the notes. It stays hidden while a session is open.
-- **Required** applies only below an explicit `"minimum"`. For example, add `"minimum": "0.4.5"` to require updates below 0.4.5 while leaving 0.4.5 and newer on the normal prompt. Set the minimum equal to the latest version to require all older versions to update. For rebuilds of that minimum beta version, set `"minimumBuild"` to the lowest allowed build number. Include an expiry at or before the beta build expires. Required notices only apply when the check succeeds.
-- **App Store** uses `"appStore"` with the same fields except `build` and `minimumBuild`. Publish after the update is available in all intended storefronts. Never point users to a release their iOS version cannot install.
+## How it stays current
 
-The app reads only the two channel records. GitHub hosts the public file, so keep the release notes public and exclude credentials, class details and tester names. The iPhone uses [StoreKit's signed app transaction](https://developer.apple.com/documentation/storekit/apptransaction/shared) to select the channel. The app constructs the store destination locally. If TestFlight doesn't open automatically, open it manually and choose Cycle Coach.
+- **TestFlight.** The [workflow](../.github/workflows/testflight-updates.yml) runs about every 15 minutes and can be started manually. The [script](../tool/testflight_feed.mjs) reads Apple's [beta groups](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-betagroups) and [builds](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-builds) using a short-lived server-side token. It selects the highest numeric iOS version and build assigned to the internal group with valid processing, active internal testing and an unexpired beta. A commit or a pending upload cannot trigger a required update.
+- **App Store.** Public installations use Apple's [software lookup](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html) for the account storefront. The app checks the app ID, bundle, public version and minimum iOS. Public versions compare numerically and ignore build numbers.
+- **Availability.** The check allows five seconds. Without a confirmed requirement a failed check leaves the app usable. A recent requirement is cached for that installation, storefront and OS for at most 24 hours, bounded by beta expiry. A successful withdrawal clears it. If the update is unavailable, retry from the update screen. The destination always comes from the app.
+- **Refresh.** The workflow writes only on changes or twice-daily freshness renewals. The schedule and GitHub caching can delay results. [GitHub can disable scheduled jobs after 60 days of inactivity in public repositories](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). Check the Actions tab and rerun the workflow if the feed is stale. After an access failure the previous feed expires on its own.
 
 ## Verification
 
-- For the silent browser preview, use [optional](http://127.0.0.1:8743/?update=optional), [recommended](http://127.0.0.1:8743/?update=recommended) or [required](http://127.0.0.1:8743/?update=required). These are sample notices. Only preview mode offers **Exit update preview**.
-- On iPhone, install a build with this check, then make a newer build available and announce it. Confirm the older build opens the right store, the current build stays quiet and a later build never suggests a downgrade.
-- Dismiss the recommended prompt, start a class, leave the app and return. Verify the prompt remains gone until the next cold launch. Test launching offline and opening a shared class file as well.
+- Run `flutter test --no-pub test/launch_update_test.dart` and `node --test test/testflight_feed.test.mjs`. The tests use mock store responses and need no Apple credentials.
+- The [silent preview](http://127.0.0.1:8743/?update=required) shows the required screen with an exit button reserved for previews.
+- On iPhone, try a cold launch, background return, return from TestFlight without installing, and a newer build of the same version. Check that the latest installed build opens normally. Test offline, during a paused class, while editing an unsaved class and while opening a shared file.

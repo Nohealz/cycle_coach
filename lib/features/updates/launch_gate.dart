@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app_router.dart';
 import '../../shared/theme/app_theme.dart';
+import '../backup/activity.dart';
 import 'launch_update.dart';
 
-/// The navigator and file inbox are mounted once, after the launch decision.
-/// A class, an import or a draft can never be interrupted by a late result.
 class LaunchGate extends ConsumerStatefulWidget {
   const LaunchGate({required this.child, super.key});
   final Widget child;
@@ -14,21 +14,72 @@ class LaunchGate extends ConsumerStatefulWidget {
   ConsumerState<LaunchGate> createState() => _LaunchGateState();
 }
 
-class _LaunchGateState extends ConsumerState<LaunchGate> {
-  bool continued = false;
+class _LaunchGateState extends ConsumerState<LaunchGate>
+    with WidgetsBindingObserver {
+  bool backgrounded = false;
+  bool exitPreview = false;
+  late final router = ref.read(appRouterProvider).routerDelegate;
+  bool waitingForDraft = false;
+
+  void routeChanged() {
+    if (!waitingForDraft) return;
+    // GoRouter can notify while the navigator is building its pages.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && waitingForDraft) setState(() {});
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    router.addListener(routeChanged);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    router.removeListener(routeChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      backgrounded = true;
+    } else if (state == AppLifecycleState.resumed && backgrounded) {
+      backgrounded = false;
+      if (ref.read(updateChecksEnabled) &&
+          !ref.read(launchUpdateProvider).isLoading) {
+        ref.invalidate(launchUpdateProvider);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (continued) return widget.child;
     final result = ref.watch(launchUpdateProvider);
-    if (result.isLoading) {
+    // Riverpod keeps the last success on errors. Respect a beta withdrawal
+    // deadline even if several consecutive rechecks fail.
+    final update = result.value?.expired == true ? null : result.value;
+    // A refresh must leave the mounted navigator, editor and live session intact.
+    if (result.isLoading && !result.hasValue && !result.hasError) {
       return const ColoredBox(
         color: ink,
         child: Center(child: CycleCoachIcon(size: 60)),
       );
     }
-    final update = result.asData?.value;
-    if (update == null || update.level == UpdateLevel.optional) {
+    waitingForDraft =
+        update != null &&
+        router.currentConfiguration.matches.any(
+          (m) => m.matchedLocation == '/create-class',
+        );
+    if (update == null ||
+        (update.preview && exitPreview) ||
+        waitingForDraft ||
+        ref.watch(activityProvider) != Activity.idle) {
       return widget.child;
     }
     return Material(
@@ -41,46 +92,9 @@ class _LaunchGateState extends ConsumerState<LaunchGate> {
               constraints: const BoxConstraints(maxWidth: 410),
               child: _UpdateCard(
                 update,
-                onContinue: () => setState(() => continued = true),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class OptionalUpdateBanner extends ConsumerWidget {
-  const OptionalUpdateBanner({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final update = ref.watch(launchUpdateProvider).asData?.value;
-    if (update == null || update.level != UpdateLevel.optional) {
-      return const SizedBox.shrink();
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 18),
-      child: Material(
-        color: lime.withValues(alpha: .09),
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: ListTile(
-          leading: const Icon(Icons.system_update_rounded, color: lime),
-          title: const Text('Update available'),
-          subtitle: Text('Cycle Coach ${update.label}'),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => showDialog<void>(
-            context: context,
-            animationStyle: AppMotion.dialog(context),
-            builder: (dialog) => Dialog(
-              insetPadding: const EdgeInsets.all(20),
-              child: SingleChildScrollView(
-                child: _UpdateCard(
-                  update,
-                  onContinue: () => Navigator.pop(dialog),
-                ),
+                checking: result.isLoading,
+                retry: () => ref.invalidate(launchUpdateProvider),
+                exitPreview: () => setState(() => exitPreview = true),
               ),
             ),
           ),
@@ -91,9 +105,15 @@ class OptionalUpdateBanner extends ConsumerWidget {
 }
 
 class _UpdateCard extends StatefulWidget {
-  const _UpdateCard(this.update, {required this.onContinue});
+  const _UpdateCard(
+    this.update, {
+    required this.checking,
+    required this.retry,
+    required this.exitPreview,
+  });
   final LaunchUpdate update;
-  final VoidCallback onContinue;
+  final bool checking;
+  final VoidCallback retry, exitPreview;
 
   @override
   State<_UpdateCard> createState() => _UpdateCardState();
@@ -117,7 +137,6 @@ class _UpdateCardState extends State<_UpdateCard> {
   @override
   Widget build(BuildContext context) {
     final update = widget.update;
-    final required = update.level == UpdateLevel.required;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: panel,
@@ -142,26 +161,11 @@ class _UpdateCardState extends State<_UpdateCard> {
               ],
             ),
             const SizedBox(height: 20),
+            const Text('Update required', style: heading),
+            const SizedBox(height: 8),
             Text(
-              required ? 'Update required' : 'Update available',
-              style: heading,
+              'Install the latest version of Cycle Coach in ${update.destination} to continue. Your saved classes stay on this device.',
             ),
-            if (required) ...[
-              const SizedBox(height: 8),
-              const Text('Update Cycle Coach to continue using this app.'),
-            ],
-            if (update.notes.isNotEmpty) ...[
-              const SizedBox(height: 18),
-              const Text(
-                'What’s new',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                update.notes,
-                style: const TextStyle(height: 1.4, color: muted),
-              ),
-            ],
             const SizedBox(height: 20),
             if (update.preview)
               const Text(
@@ -179,14 +183,15 @@ class _UpdateCardState extends State<_UpdateCard> {
               icon: const Icon(Icons.open_in_new_rounded, size: 18),
               label: Text('Open ${update.destination}'),
             ),
-            if (!required || update.preview)
+            if (update.preview)
               TextButton(
-                onPressed: widget.onContinue,
-                child: Text(switch (update.level) {
-                  UpdateLevel.required => 'Exit update preview',
-                  UpdateLevel.recommended => 'Remind me next launch',
-                  UpdateLevel.optional => 'Close',
-                }),
+                onPressed: widget.exitPreview,
+                child: const Text('Exit update preview'),
+              )
+            else
+              TextButton(
+                onPressed: widget.checking ? null : widget.retry,
+                child: Text(widget.checking ? 'Checking…' : 'Check again'),
               ),
           ],
         ),

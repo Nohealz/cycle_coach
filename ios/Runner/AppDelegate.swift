@@ -200,16 +200,15 @@ private final class UpdateStore {
   private func source() async -> [String: String]? {
     guard let result = try? await StoreKit.AppTransaction.shared,
           case .verified(let transaction) = result else { return nil }
-    let channel: String
-    if transaction.environment == .production, let id = transaction.appID {
-      channel = "appStore"
-      destination = URL(string: "https://apps.apple.com/app/id\(id)")
-    } else if transaction.environment == .sandbox {
-      channel = "testflight"
+    let os = UIDevice.current.systemVersion
+    if transaction.environment == .sandbox {
       destination = URL(string: "itms-beta://")
-    } else {
-      return nil
+      return ["channel": "testflight", "os": os]
+    } else if transaction.environment == .production, let id = transaction.appID {
+      guard let storefront = await StoreKit.Storefront.current else { return nil }
+      destination = URL(string: "https://apps.apple.com/app/id\(id)")
+      return ["channel": "appStore", "os": os, "country": storefront.countryCode]
     }
-    return ["channel": channel, "os": UIDevice.current.systemVersion]
+    return nil
   }
 }

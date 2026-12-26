@@ -2,7 +2,7 @@
 
 For the new library and playback changes, also run the [class file and interruption checks](class-files-and-music.md#iphone-acceptance-checks) on an actual device.
 
-After a build is available to testers, see [iPhone update notices](updates.md) to announce it on the next fresh app launch.
+Before the first rollout, configure [automatic iPhone update checks](updates.md). After Apple makes each build available, verify that the generated TestFlight feed reflects the expected version and build number. Keep Codemagic release triggers on the intended source branch and exclude the generated `ios-updates` branch.
 
 ## Windows to TestFlight
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'class_focus_settings.dart';
+import '../../updates/launch_update.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
@@ -585,6 +586,28 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                     'Plan and teach cycling classes with timed cues. Your classes are stored on this device.',
                   ),
                 ),
+                if (ref.watch(updateChecksEnabled))
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final status = ref.watch(launchUpdateProvider);
+                      return ListTile(
+                        leading: const Icon(Icons.system_update_rounded),
+                        title: const Text('Check for updates'),
+                        subtitle: Text(
+                          status.isLoading
+                              ? 'Checking…'
+                              : status.hasError
+                              ? 'Could not verify updates. Tap to retry.'
+                              : status.value != null
+                              ? 'Update required after this class.'
+                              : 'No newer compatible version found.',
+                        ),
+                        onTap: status.isLoading
+                            ? null
+                            : () => ref.invalidate(launchUpdateProvider),
+                      );
+                    },
+                  ),
                 Builder(
                   builder: (panel) => ExpansionTile(
                     key: const PageStorageKey('Troubleshooting'),

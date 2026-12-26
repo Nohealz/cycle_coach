@@ -1,0 +1,65 @@
+name: Sync TestFlight availability
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cycle-coach-testflight-feed
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Nohealz/cycle_coach'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify update selection
+        run: node --test test/testflight_feed.test.mjs
+      - name: Read eligible builds from App Store Connect
+        id: apple
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          CYCLE_COACH_BETA_GROUP: ${{ vars.CYCLE_COACH_BETA_GROUP }}
+        run: |
+          if [[ -z "$ASC_KEY_ID" || -z "$ASC_PRIVATE_KEY" ]]; then
+            echo "::warning::Configure App Store Connect secrets as described in docs/updates.md"
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then exit 1; fi
+            exit 0
+          fi
+          node tool/testflight_feed.mjs > "$RUNNER_TEMP/ios.json"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Publish only the generated JSON on the isolated feed branch
+        if: steps.apple.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=refs/heads/ios-updates
+          remote=$(git ls-remote --heads origin "$ref")
+          parents=()
+          if [[ -n "$remote" ]]; then
+            git fetch --depth=1 origin "$ref"
+            parents=(-p FETCH_HEAD)
+            if [[ "$(git ls-tree -r --name-only FETCH_HEAD)" != "updates/ios.json" ]]; then
+              echo "::error::Unexpected files on the ios-updates branch"
+              exit 1
+            fi
+            if git show FETCH_HEAD:updates/ios.json | cmp -s - "$RUNNER_TEMP/ios.json"; then
+              echo 'TestFlight availability is unchanged'
+              exit 0
+            fi
+          fi
+          export GIT_INDEX_FILE="$RUNNER_TEMP/feed-index"
+          blob=$(git hash-object -w "$RUNNER_TEMP/ios.json")
+          git update-index --add --cacheinfo "100644,$blob,updates/ios.json"
+          tree=$(git write-tree)
+          commit=$(git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit-tree "$tree" "${parents[@]}" -m 'Sync available Cycle Coach TestFlight build [skip ci]')
+          git push origin "$commit:$ref"

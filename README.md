@@ -37,6 +37,10 @@ Check [music playback, file sharing and Class Focus](docs/class-files-and-music.
 - Open the gear on Home to change cue warnings, pulse and motion, text size, section colors, screen wake, and playback behavior. **Disconnect** blocks library access within Cycle Coach until you reconnect. To revoke iOS permission too, use **Open music permissions**.
 - The [live timeline checklist](docs/timeline-0.3.0.md) covers instructor controls, transition support and iPhone checks.
 
+## iPhone updates
+
+Release builds check on launch and return from the background. **Settings → About Cycle Coach → Check for updates** shows the last result and lets you retry. A newer compatible release must be installed to continue. Finish an open class, draft or transfer first. Follow the [one-time TestFlight setup](docs/updates.md) before distributing a build with automatic checks.
+
 ## Local iPhone preview on Windows
 
 Run `python tool/phone_preview.py` to open [the phone preview](http://127.0.0.1:8743/). It builds on first use, then reuses the compiled version. Keep the terminal open. This uses Python 3 and Flutter, with no Apple login, network music requests or iOS build.
@@ -60,7 +64,7 @@ The local verification setup used Flutter 3.38.0-0.2.pre with Dart 3.10 beta on 
 flutter pub get --enforce-lockfile
 flutter analyze --no-pub
 flutter test --no-pub
-node --test test/music_kit_helper.test.cjs
+node --test test/music_kit_helper.test.cjs test/testflight_feed.test.mjs
 flutter run -d chrome
 ```
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:cycle_coach/app.dart';
+import 'package:cycle_coach/features/backup/activity.dart';
 import 'package:cycle_coach/features/updates/launch_update.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
 import 'package:cycle_coach/shared/services/local_storage_service.dart';
@@ -17,30 +18,33 @@ import 'widget_helpers.dart';
 
 const _channel = MethodChannel('cycle_coach/updates');
 const _bundle = 'com.electrotraide.cycle-coach';
-const _release = {
+const _required = LaunchUpdate(version: '0.4.10', build: 42, testFlight: true);
+String stamp(int hours) =>
+    DateTime.now().toUtc().add(Duration(hours: hours)).toIso8601String();
+Map get beta => {
   'latest': '0.4.10',
   'build': 42,
-  'notes': 'Section totals stay visible.',
+  'minOS': '16.0',
+  'expiresAt': stamp(50),
 };
-const _feed = {
+Map get feed => {
+  'schema': 2,
   'bundle': _bundle,
-  'schema': 1,
-  'testflight': _release,
-  'appStore': {'latest': '1.0.0', 'prompt': 'optional'},
+  'validUntil': stamp(12),
+  'testflight': beta,
 };
 
 LaunchUpdate? decide(
   Map changes, {
   String installed = '0.4.9',
   String build = '40',
-  bool beta = true,
+  bool testFlight = true,
 }) => LaunchUpdate.evaluate(
-  {..._release, ...changes},
-  testFlight: beta,
+  {...beta, ...changes},
+  testFlight: testFlight,
   installed: installed,
   installedBuild: build,
   os: '17.5',
-  now: DateTime.utc(2026),
 );
 
 void main() {
@@ -52,6 +56,7 @@ void main() {
   setUp(() {
     calls = [];
     store = 'testflight';
+    SharedPreferences.setMockInitialValues({});
     PackageInfo.setMockInitialValues(
       appName: 'Cycle Coach',
       packageName: _bundle,
@@ -61,99 +66,181 @@ void main() {
     );
     messenger.setMockMethodCallHandler(_channel, (call) async {
       calls.add(call.method);
-      if (call.method == 'source') return {'channel': store, 'os': '17.5'};
+      if (call.method == 'source') {
+        return {'channel': store, 'os': '17.5', 'country': 'GBR'};
+      }
       if (call.method == 'open') return false;
-      fail('unexpected action');
+      fail('Unexpected action');
     });
   });
   tearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 
+  Future<LaunchUpdate?> check(
+    Object data, {
+    int status = 200,
+  }) => LaunchUpdate.check(
+    client: MockClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.headers['Cache-Control'], 'no-cache');
+      if (store == 'testflight') {
+        expect(
+          request.url.toString(),
+          'https://raw.githubusercontent.com/Nohealz/cycle_coach/ios-updates/updates/ios.json',
+        );
+      } else {
+        expect(request.url.host, 'itunes.apple.com');
+        expect(request.url.path, '/lookup');
+        expect(request.url.queryParameters, {
+          'id': '6755092147',
+          'country': 'GB',
+        });
+      }
+      return http.Response(jsonEncode(data), status);
+    }),
+  );
+
+  test('every newer compatible version or TestFlight rebuild is mandatory', () {
+    expect(decide({})?.label, '0.4.10 (42)');
+    expect(decide({}, installed: '0.4.10')?.build, 42);
+    expect(decide({}, installed: '0.4.10', build: '42'), isNull);
+    expect(decide({}, installed: '0.4.10', build: '45'), isNull);
+    expect(decide({}, installed: '0.5.0'), isNull);
+    expect(decide({'minOS': '18.0'}), isNull);
+    expect(
+      decide({'latest': '1.0'}, installed: '1.0.0', testFlight: false),
+      isNull,
+    );
+    for (final invalid in [
+      {'latest': 'garbage'},
+      {'build': 0},
+      {'minOS': null},
+    ]) {
+      expect(() => decide(invalid), throwsFormatException);
+    }
+  });
   test(
-    'compare numeric versions and distinguish a beta rebuild from a public version',
-    () {
-      expect(decide({})?.level, UpdateLevel.recommended);
-      expect(decide({'prompt': 'optional'})?.level, UpdateLevel.optional);
-      expect(decide({}, installed: '0.4.10')?.build, 42);
-      expect(decide({}, installed: '0.4.10', build: '42'), isNull);
-      expect(decide({}, installed: '0.4.10', beta: false), isNull);
-      expect(decide({}, installed: '0.5.0'), isNull);
+    'TestFlight requires verified metadata, freshness and an unexpired build',
+    () async {
+      for (final invalid in [
+        {...feed, 'schema': 1},
+        {...feed, 'bundle': 'wrong'},
+        {...feed, 'validUntil': stamp(-2)},
+        {
+          ...feed,
+          'testflight': {...beta, 'expiresAt': 'bad'},
+        },
+      ]) {
+        await expectLater(check(invalid), throwsFormatException);
+      }
       expect(
-        decide({'latest': '1.0'}, installed: '1.0.0', beta: false),
+        await check({
+          ...feed,
+          'testflight': {...beta, 'expiresAt': stamp(-1)},
+        }),
         isNull,
       );
-      expect(decide({'minimum': '0.4.10'})?.level, UpdateLevel.required);
-      expect(decide({'minimum': '0.4.9'})?.level, UpdateLevel.recommended);
-      expect(
-        decide({'minimum': '0.4.9', 'minimumBuild': 41})?.level,
-        UpdateLevel.required,
+      expect(await check({...feed, 'testflight': null}), isNull);
+      expect((await check(feed))?.destination, 'TestFlight');
+    },
+  );
+  test(
+    'a failed lookup cannot clear a known requirement, a withdrawal can',
+    () async {
+      expect((await check(feed))?.build, 42);
+      expect((await check({}, status: 503))?.build, 42);
+      expect(await check({...feed, 'testflight': null}), isNull);
+      await expectLater(check({}, status: 503), throwsFormatException);
+    },
+  );
+  test(
+    'old cached requirements expire and do not cross release channels',
+    () async {
+      await check(feed);
+      store = 'appStore';
+      await expectLater(check({}, status: 503), throwsFormatException);
+      store = 'testflight';
+      final prefs = await SharedPreferences.getInstance();
+      const key = 'cycle_coach_required_update';
+      final old = jsonDecode(prefs.getString(key)!) as Map;
+      await prefs.setString(key, jsonEncode({...old, 'until': stamp(-1)}));
+      await expectLater(check({}, status: 503), throwsFormatException);
+    },
+  );
+  test(
+    'use the current App Store country and verify app ID, bundle and minimum OS',
+    () async {
+      store = 'appStore';
+      Map listing(Map fields) => {
+        'resultCount': 1,
+        'results': [
+          {
+            'trackId': 6755092147,
+            'bundleId': _bundle,
+            'minimumOsVersion': '16.0',
+            'version': '1.0',
+            ...fields,
+          },
+        ],
+      };
+      await expectLater(check(listing({'trackId': 1})), throwsFormatException);
+      await expectLater(
+        check(listing({'bundleId': 'other'})),
+        throwsFormatException,
       );
+      expect(await check(listing({'minimumOsVersion': '19.0'})), isNull);
+      expect(await check({'resultCount': 0, 'results': []}), isNull);
+      final update = await check(listing({}));
+      expect(update?.destination, 'App Store');
+      expect(update?.label, '1.0');
+      store = 'unknown';
+      await expectLater(check(feed), throwsFormatException);
     },
   );
 
-  test('invalid, incompatible and expired releases never restrict access', () {
-    for (final change in [
-      {'latest': 'garbage'},
-      {'minimum': '0.5.1'},
-      {'build': -1},
-      {'minimumBuild': 41},
-      {'minimum': '0.4.10', 'minimumBuild': 43},
-      {'prompt': 'required'},
-      {'minOS': '18.0'},
-      {'expiresAt': '2025-12-31T23:59:59Z'},
-      {'expiresAt': 'bad'},
-      {'notes': false},
-    ]) {
-      expect(decide(change), isNull, reason: change.toString());
-    }
-  });
-
   test(
-    'a single fixed request selects the verified store and ignores bad responses',
+    'US public listings do not fall back to the phone language or a different country',
     () async {
-      Future<LaunchUpdate?> check(String data, [int status = 200]) async {
-        final client = MockClient((request) async {
-          expect(
-            request.url.toString(),
-            'https://raw.githubusercontent.com/Nohealz/cycle_coach/main/updates/ios.json',
-          );
-          expect(request.method, 'GET');
-          return http.Response(data, status);
-        });
-        return LaunchUpdate.check(client: client);
-      }
-
-      expect((await check(jsonEncode(_feed)))?.destination, 'TestFlight');
-      store = 'appStore';
-      final update = await check(jsonEncode(_feed));
-      expect(update?.destination, 'App Store');
-      expect(update?.build, isNull);
-      expect(update?.version, '1.0.0');
-      expect(
-        await check(jsonEncode({..._feed, 'bundle': 'not-this-app'})),
-        isNull,
+      messenger.setMockMethodCallHandler(
+        _channel,
+        (_) async => {'channel': 'appStore', 'country': 'USA', 'os': '17.5'},
       );
-      expect(await check('not json'), isNull);
-      expect(await check(jsonEncode(_feed), 503), isNull);
-      store = 'unknown';
-      expect(await check(jsonEncode(_feed)), isNull);
+      final result = await LaunchUpdate.check(
+        client: MockClient((request) async {
+          expect(request.url.queryParameters['country'], 'US');
+          return http.Response(
+            jsonEncode({
+              'resultCount': 1,
+              'results': [
+                {
+                  'trackId': 6755092147,
+                  'bundleId': _bundle,
+                  'minimumOsVersion': '16.0',
+                  'version': '0.4.9',
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      expect(result, isNull);
     },
   );
 
   Future<void> launchWith(
     WidgetTester t,
-    Future<LaunchUpdate?> check, {
-    Size size = const Size(390, 844),
-  }) async {
+    FutureOr<LaunchUpdate?> Function() lookup,
+  ) async {
     t.view.devicePixelRatio = 1;
-    t.view.physicalSize = size;
+    t.view.physicalSize = const Size(390, 844);
     addTearDown(t.view.resetDevicePixelRatio);
     addTearDown(t.view.resetPhysicalSize);
-    SharedPreferences.setMockInitialValues({});
     await LocalStorageService().save([ride('1')]);
     await t.pumpWidget(
       ProviderScope(
         overrides: [
-          launchUpdateProvider.overrideWith((_) => check),
+          updateChecksEnabled.overrideWithValue(true),
+          launchUpdateProvider.overrideWith((_) => lookup()),
           musicProvider.overrideWithValue(FakeMusic()),
         ],
         child: const App(),
@@ -163,111 +250,130 @@ void main() {
   }
 
   Future<void> resume(WidgetTester t) async {
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(state);
+    }
     await t.pumpAndSettle();
   }
 
   testWidgets(
-    'check once on launch, never on resume, navigating or reopening a paused class',
+    'check on launch and each foreground, not navigation or transient focus loss',
     (t) async {
-      var requests = 0;
-      final check = LaunchUpdate.check(
-        client: MockClient((request) async {
-          requests++;
-          return http.Response(jsonEncode(_feed), 200);
-        }),
-      );
-      await launchWith(t, check);
-      expect(find.text('Update available'), findsOneWidget);
-      expect(find.text('Section totals stay visible.'), findsOneWidget);
-      await tap(t, 'Remind me next launch');
-      await resume(t);
+      var count = 0;
+      await launchWith(t, () async => ++count > 1 ? _required : null);
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await t.pageBack();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pumpAndSettle();
-      await tap(t, 'Classes');
-      await tap(t, 'Play');
+      expect(count, 1);
       await resume(t);
-      await t.pump(const Duration(hours: 3));
-      await t.pumpAndSettle();
-      expect(find.text('Play'), findsOneWidget);
-      expect(find.text('Update available'), findsNothing);
-      expect(requests, 1);
-      expect(calls, ['source']);
-    },
-  );
-
-  testWidgets(
-    'optional home banner opens release notes and stays away during a session',
-    (t) async {
-      await launchWith(
-        t,
-        Future.value(decide({'prompt': 'optional'}, beta: false)),
-      );
-      await tap(t, 'Update available');
-      expect(find.text('Open App Store'), findsOneWidget);
-      await tap(t, 'Close');
-      await tap(t, 'Classes');
-      await tap(t, 'Play');
-      await t.pageBack();
-      await t.pumpAndSettle();
-      await t.pageBack();
-      await t.pumpAndSettle();
-      expect(find.text('Current class'), findsOneWidget);
-      expect(find.text('Update available'), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'required update has no bypass and handles a missing TestFlight app',
-    (t) async {
-      await launchWith(
-        t,
-        Future.value(decide({'minimum': '0.4.10'})),
-        size: const Size(320, 568),
-      );
+      expect(count, 2);
       expect(find.text('Update required'), findsOneWidget);
-      expect(find.text('Remind me next launch'), findsNothing);
       expect(find.text('Classes'), findsNothing);
       await tap(t, 'Open TestFlight');
       expect(find.textContaining('manually'), findsOneWidget);
       await resume(t);
+      expect(count, 3);
       expect(find.text('Update required'), findsOneWidget);
+      expect(find.text('Remind me next launch'), findsNothing);
+      expect(find.text('Exit update preview'), findsNothing);
       expect(calls, ['open']);
     },
   );
-
   testWidgets(
-    'timeout opens offline and a late mandatory response cannot interrupt the editor',
+    'a mandatory launch blocks until an authoritative recheck clears it',
+    (t) async {
+      var count = 0;
+      await launchWith(t, () async {
+        if (++count == 1) return _required;
+        if (count == 2) throw TimeoutException('offline');
+        return null;
+      });
+      expect(find.text('Classes'), findsNothing);
+      await tap(t, 'Check again');
+      expect(find.text('Update required'), findsOneWidget);
+      await tap(t, 'Check again');
+      expect(find.text('Classes'), findsOneWidget);
+    },
+  );
+  testWidgets('defer an update until the live or paused session has ended', (
+    t,
+  ) async {
+    var count = 0;
+    await launchWith(t, () async => ++count == 1 ? null : _required);
+    await tap(t, 'Classes');
+    await tap(t, 'Play');
+    await resume(t);
+    expect(count, 2);
+    expect(find.text('Update required'), findsNothing);
+    expect(find.text('Play'), findsOneWidget);
+    await t.tap(find.byTooltip('End class'));
+    await t.pumpAndSettle();
+    await tap(t, 'End class');
+    expect(find.text('Update required'), findsOneWidget);
+  });
+  testWidgets(
+    'a resume check preserves the open editor until the draft closes',
+    (t) async {
+      var count = 0;
+      await launchWith(t, () async => ++count == 1 ? null : _required);
+      await tap(t, 'Create Class');
+      await t.enterText(find.byType(TextField).first, 'My draft');
+      await resume(t);
+      expect(find.text('My draft'), findsOneWidget);
+      expect(find.text('Update required'), findsNothing);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await tap(t, 'Discard');
+      expect(find.text('Update required'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'a file transfer may finish before enforcing a foreground update',
+    (t) async {
+      var count = 0;
+      await launchWith(t, () async => ++count == 1 ? null : _required);
+      final container = ProviderScope.containerOf(t.element(find.byType(App)));
+      final finish = Completer<void>();
+      final transfer = container
+          .read(activityProvider.notifier)
+          .transfer(() => finish.future);
+      await resume(t);
+      expect(find.text('Classes'), findsOneWidget);
+      finish.complete();
+      await transfer;
+      await t.pumpAndSettle();
+      expect(find.text('Update required'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'an offline startup has a deadline and settings allow a manual retry',
     (t) async {
       final response = Completer<http.Response>();
-      final check = LaunchUpdate.check(
-        client: MockClient((_) => response.future),
-      );
-      await launchWith(t, check);
-      await t.pump(const Duration(seconds: 3));
+      var count = 0;
+      await launchWith(t, () async {
+        if (++count > 1) return _required;
+        return LaunchUpdate.check(client: MockClient((_) => response.future));
+      });
+      await t.pump(const Duration(seconds: 6));
       await t.pumpAndSettle();
-      await tap(t, 'Create Class');
-      response.complete(
-        http.Response(
-          jsonEncode({
-            ..._feed,
-            'testflight': {..._release, 'minimum': '0.4.10'},
-          }),
-          200,
-        ),
-      );
+      expect(find.text('Classes'), findsOneWidget);
+      response.complete(http.Response(jsonEncode(feed), 200));
+      await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
-      await resume(t);
-      expect(find.text('Class name'), findsOneWidget);
-      expect(find.text('Update required'), findsNothing);
-      expect(calls, ['source']);
+      await tap(t, 'About Cycle Coach');
+      await tap(t, 'Check for updates');
+      expect(find.text('Update required'), findsOneWidget);
+      expect(count, 2);
     },
   );
 }

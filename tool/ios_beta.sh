@@ -10,7 +10,7 @@ flutter --version
 flutter pub get --enforce-lockfile
 flutter analyze --no-pub
 flutter test --no-pub
-node --test test/music_kit_helper.test.cjs
+node --test test/music_kit_helper.test.cjs test/testflight_feed.test.mjs
 plutil -lint ios/Runner/Info.plist
 case "${1:-check}" in
   check)
