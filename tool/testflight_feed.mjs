@@ -1,5 +1,8 @@
 // GitHub Actions only. Never package the App Store Connect key with the app.
+import { execFileSync } from 'node:child_process';
 import { sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://api.appstoreconnect.apple.com';
@@ -102,10 +105,51 @@ export async function betaFeed({ jwt, group, request = fetch, now = Date.now() }
   return { schema: 2, bundle, validUntil, testflight };
 }
 
+// The source version tells us when to stop watching. Only Apple supplies the
+// release in the feed, including any earlier build available on the first check.
+export async function syncFeed({ target, read, publish, wait = delay }) {
+  if (target !== undefined && !version.test(target)) throw new Error('Invalid push version');
+  const attempts = target ? 11 : 1;
+  let previous;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) await wait(3 * 60 * 1000);
+    const feed = await read();
+    const json = JSON.stringify(feed, null, 2) + '\n';
+    if (json !== previous) {
+      await publish(json);
+      previous = json;
+    }
+    const available = feed.testflight;
+    const label = available ? available.latest + ' (' + available.build + ')' : 'none';
+    console.log('Check %d/%d: available to internal testers: %s', attempt, attempts, label);
+    if (!target || !newer({ latest: target, build: 0 }, available)) return;
+  }
+  console.log('Version %s is still pending. Scheduled checks will continue.', target);
+}
+
+function publishToGit(json) {
+  // Git uses the checkout credential. Keep Apple's key out of child processes.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('ASC_')) delete env[key];
+  }
+  execFileSync('bash', ['tool/publish_testflight_feed.sh'], {
+    input: json, env, stdio: ['pipe', 'inherit', 'inherit'],
+  });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const feed = await betaFeed({
+  // Each read gets a new short-lived token, even late in a push watch.
+  const read = () => betaFeed({
     jwt: token(process.env),
     group: process.env.CYCLE_COACH_BETA_GROUP || 'CB CycleCoach Beta',
   });
-  process.stdout.write(JSON.stringify(feed, null, 2) + '\n');
+  if (process.argv[2] === '--sync') {
+    const target = process.env.GITHUB_EVENT_NAME === 'push'
+      ? readFileSync('pubspec.yaml', 'utf8').match(/^version:[ \t]+(\S+)/m)?.[1] ?? ''
+      : undefined;
+    await syncFeed({ target, read, publish: publishToGit });
+  } else {
+    process.stdout.write(JSON.stringify(await read(), null, 2) + '\n');
+  }
 }

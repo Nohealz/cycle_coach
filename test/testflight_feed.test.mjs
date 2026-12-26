@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import { betaFeed, token } from '../tool/testflight_feed.mjs';
+import { betaFeed, syncFeed, token } from '../tool/testflight_feed.mjs';
 
 const now = Date.parse('2026-12-25T08:00:00Z');
 const group = 'CB CycleCoach Beta';
@@ -80,4 +80,46 @@ test('authenticates team and individual API requests with short lived Apple toke
     assert.ok(verify('sha256',Buffer.from(header+'.'+claims), {key:publicKey,dsaEncoding:'ieee-p1363'},
       Buffer.from(signature,'base64url')));
   }
+});
+
+async function simulate(target, releases) {
+  const writes = [];
+  let reads = 0, waits = 0;
+  await syncFeed({
+    target,
+    read: async () => {
+      const latest = releases[Math.min(reads++, releases.length - 1)];
+      return { testflight: latest ? { latest, build: 21 } : null };
+    },
+    publish: json => writes.push(JSON.parse(json).testflight?.latest ?? null),
+    wait: async ms => {
+      assert.equal(ms, 180000);
+      waits++;
+    },
+  });
+  return { reads, waits, writes };
+}
+
+test('push publishes the available beta immediately and waits for the actual upload', async () => {
+  assert.deepEqual(await simulate('0.4.8', ['0.4.7', '0.4.7', '0.4.8']), {
+    reads: 3, waits: 2, writes: ['0.4.7', '0.4.8'],
+  });
+  assert.deepEqual(await simulate('0.4.10', [null, '0.4.9', '0.4.11']), {
+    reads: 3, waits: 2, writes: [null, '0.4.9', '0.4.11'],
+  });
+});
+
+test('an unbuilt push stops after 30 minutes without inventing an update', async () => {
+  assert.deepEqual(await simulate('0.4.8', ['0.4.7']), {
+    reads: 11, waits: 10, writes: ['0.4.7'],
+  });
+});
+
+test('scheduled, manual and already available checks finish immediately', async () => {
+  for (const target of [undefined, '0.4.7']) {
+    assert.deepEqual(await simulate(target, ['0.4.7']), {
+      reads: 1, waits: 0, writes: ['0.4.7'],
+    });
+  }
+  await assert.rejects(simulate('', ['0.4.7']), /Invalid push version/);
 });
