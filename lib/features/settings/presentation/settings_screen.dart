@@ -407,13 +407,21 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                       : 'Play post-workout music after the workout.',
                   enabled: s.get(Pref.advance),
                 ),
-                options(Pref.fade, 'Start Workout fade', seconds),
-                if (music.source == 'apple-ios')
+                toggle(
+                  Pref.loopPost,
+                  'Repeat post-workout',
+                  help: !s.get(Pref.advance)
+                      ? 'Turn on automatic track advance first.'
+                      : s.get(Pref.loopPost)
+                      ? 'Loop until you end the class.'
+                      : 'Stop after the last cooldown song.',
+                  enabled: s.get(Pref.advance),
+                ),
+                if (music.source == 'apple-ios' &&
+                    ref.watch(sessionProvider) != null)
                   const ListTile(
                     subtitle: Text(
-                      'On iOS 18 or later, Start Workout asks Apple Music to crossfade. '
-                      'If a transition is unavailable, the workout starts directly. '
-                      'Other section settings apply when a new queue starts.',
+                      'Changes apply when the next queue loads. To stop a live loop, tap the repeat button below its last song in the player.',
                     ),
                   ),
                 toggle(

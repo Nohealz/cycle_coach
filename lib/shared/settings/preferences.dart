@@ -21,7 +21,7 @@ abstract final class Pref {
   static const startWorkout = Setting('startWorkout', false);
   static const startPost = Setting('startPost', true);
   static const loopPre = Setting('loopPre', true);
-  static const fade = Setting('fade', 3, [0, 1, 2, 3, 5, 8]);
+  static const loopPost = Setting('loopPost', true);
   static const shufflePre = Setting('shufflePre', false);
   static const shufflePost = Setting('shufflePost', false);
   static const confirmEnd = Setting('confirmEnd', true);
@@ -86,6 +86,7 @@ class PreferenceStore extends StateNotifier<Preferences> {
       if (mounted && map is Map<String, dynamic>) {
         // Preserve an explicit opt-out from the retired inactivity timer.
         map.remove('systemQueue');
+        map.remove('fade');
         final oldDelay = map.remove('returnDelay');
         map.putIfAbsent(Pref.autoReturn.key, () => oldDelay != 0);
         state = Preferences(map);

@@ -27,6 +27,7 @@ class PlaybackQueue {
       assert(tracks.isNotEmpty) {
     for (final (i, q) in queue.indexed) {
       _first.putIfAbsent(q.kind, () => i);
+      _last[q.kind] = i;
     }
     for (final q in queue.reversed) {
       final later = _totals[q.kind] ?? Duration.zero;
@@ -42,6 +43,7 @@ class PlaybackQueue {
   final _afterInSection = <Duration>[];
   final _totals = <PlaylistKind, Duration>{};
   final _first = <PlaylistKind, int>{};
+  final _last = <PlaylistKind, int>{};
 
   int first(PlaylistKind section) => _first[section] ?? -1;
   Duration? total(PlaylistKind section) => _totals[section];
@@ -50,45 +52,50 @@ class PlaybackQueue {
       position +
       _afterInSection[queue.length - 1 - index];
 
-  late final int lastPre = queue.lastIndexWhere(
-    (q) => q.kind == PlaylistKind.pre,
-  );
-  bool get repeatsPre => lastPre >= 0 && boundaryAt(lastPre) == Boundary.repeat;
-  bool get nativeLoop =>
-      repeatsPre &&
-      _queued.containsKey(queue[first(PlaylistKind.pre)].entry.song.id);
+  bool repeats(PlaylistKind kind) {
+    final last = _last[kind];
+    return last != null && boundaryAt(last) == Boundary.repeat;
+  }
+
+  // A mixed workout/cooldown queue must only repeat its post-workout tail.
+  PlaylistKind? _nativeLoop;
+  PlaylistKind? get nativeLoop => _nativeLoop;
   bool get hasRun => _queued.isNotEmpty;
   int? occurrence(String? id) => _queued[id];
 
   void clearRun() {
     _queued.clear();
     _queuePolicy = null;
+    _nativeLoop = null;
   }
 
-  void stopRepeating() {
-    _queuePolicy = _queuePolicy?.withValue(Pref.loopPre, false);
-    preferences = preferences.withValue(Pref.loopPre, false);
+  void stopRepeating(PlaylistKind kind) {
+    final setting = kind == PlaylistKind.pre ? Pref.loopPre : Pref.loopPost;
+    _queuePolicy = _queuePolicy?.withValue(setting, false);
+    preferences = preferences.withValue(setting, false);
+    if (_nativeLoop == kind) _nativeLoop = null;
   }
 
-  // Manual gates take priority, even when the next section would normally loop.
   Boundary boundaryAt(int i) {
     final prefs = _queuePolicy ?? preferences;
-    final next = i + 1 < queue.length ? i + 1 : null;
-    final kind = queue[i].kind;
-    final pre = kind == PlaylistKind.pre;
-    final leavesPre = pre && (next == null || queue[next].kind != kind);
-    final repeat =
-        leavesPre &&
-        prefs.get(Pref.loopPre) &&
-        (next == null || !prefs.get(Pref.startWorkout));
-    if (next == null && !repeat) return Boundary.complete;
+    final end = i == queue.length - 1;
     if (!prefs.get(Pref.advance)) {
-      return next == null ? Boundary.complete : Boundary.hold;
+      return end ? Boundary.complete : Boundary.hold;
     }
-    if (repeat) return Boundary.repeat;
-    if (next == null) return Boundary.complete;
-    if (queue[next].kind == kind) return Boundary.advance;
-    final auto = prefs.get(pre ? Pref.startWorkout : Pref.startPost);
+    final kind = queue[i].kind;
+    if (i != _last[kind]) return Boundary.advance;
+    if (kind == PlaylistKind.pre &&
+        prefs.get(Pref.loopPre) &&
+        (end || !prefs.get(Pref.startWorkout))) {
+      return Boundary.repeat;
+    }
+    if (kind == PlaylistKind.post && prefs.get(Pref.loopPost)) {
+      return Boundary.repeat;
+    }
+    if (end) return Boundary.complete;
+    final auto = prefs.get(
+      kind == PlaylistKind.pre ? Pref.startWorkout : Pref.startPost,
+    );
     return auto ? Boundary.advance : Boundary.hold;
   }
 
@@ -104,51 +111,42 @@ class PlaybackQueue {
     return last;
   }
 
-  List<Entry> _run(int start, int last) => [
-    for (var i = start; i <= last; i++) queue[i].entry,
-  ];
-
-  void _rememberRun(int start, List<Entry> entries) {
-    _queued.clear();
-    for (final (i, e) in entries.indexed) {
-      _queued[e.song.id] = start + i;
-    }
-  }
-
-  /// Queue the entire pre section when looping, even when starting partway in.
   Future<void> loadRun(QueueAudio audio, int index) async {
     _queuePolicy = preferences;
     final last = _runEnd(index);
     var start = index;
-    var repeat = false;
+    int? repeatFrom;
+    _nativeLoop = null;
     if (boundaryAt(last) == Boundary.repeat) {
-      final pre = first(PlaylistKind.pre);
-      repeat = true;
-      for (var i = pre; i < index; i++) {
+      final section = queue[last].kind;
+      final loopStart = first(section);
+      // Starting partway through a loop still needs the first song on wrap.
+      // A silent or missing item splits the run. Dart handles that boundary.
+      var complete = true;
+      for (var i = loopStart; i < index; i++) {
         if (!playable(i)) {
-          repeat = false;
+          complete = false;
           break;
         }
       }
-      if (repeat) start = pre;
+      if (complete) {
+        start = min(index, loopStart);
+        repeatFrom = loopStart - start;
+        _nativeLoop = section;
+      }
     }
-    final tracks = _run(start, last);
-    _rememberRun(start, tracks);
+    final tracks = <Entry>[];
+    _queued.clear();
+    for (var i = start; i <= last; i++) {
+      final entry = queue[i].entry;
+      _queued[entry.song.id] = i;
+      tracks.add(entry);
+    }
     await audio.loadQueue(
       tracks,
       start: index - start,
-      repeat: repeat,
+      repeatFrom: repeatFrom,
       inClass: true,
     );
-  }
-
-  Future<bool> transition(int target, Duration fade) async {
-    _queuePolicy = preferences;
-    final run = _run(target, _runEnd(target));
-    if (!await (music as QueueAudio).transitionToWorkout(run, fade)) {
-      return false;
-    }
-    _rememberRun(target, run);
-    return true;
   }
 }

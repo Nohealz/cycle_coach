@@ -90,12 +90,7 @@ const _playlists = {
   ],
 };
 
-class PreviewLibrary implements MusicConnector, SectionAudio {
-  @override
-  bool get canFade => true;
-  @override
-  Future<void> fadeOut(Duration duration) => Future<void>.delayed(duration);
-
+class PreviewLibrary implements MusicConnector {
   PreviewLibrary(
     this.clock, {
     this.sampleCopies = false,

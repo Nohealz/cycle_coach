@@ -34,7 +34,7 @@ void main() {
     },
   );
   test(
-    'complete rehearsal crosses sections, stops and releases the screen',
+    'rehearsal with cooldown repeat off stops and releases the screen',
     () async {
       final original = ride('full');
       final all = Ride(
@@ -50,7 +50,9 @@ void main() {
       final rehearsal = RidePlayer(
         music,
         buildQueue(all),
-        preferences: const Preferences().withValue(Pref.startWorkout, true),
+        preferences: const Preferences()
+            .withValue(Pref.startWorkout, true)
+            .withValue(Pref.loopPost, false),
       );
       addTearDown(rehearsal.dispose);
       await rehearsal.toggle();
@@ -82,6 +84,7 @@ void main() {
     expect(music.playing, false);
   });
   test('end advances exactly once and replay starts from zero', () async {
+    player.configure(const Preferences().withValue(Pref.loopPost, false));
     await player.toggle();
     for (final id in ['B1', 'C1']) {
       music.ended = true;

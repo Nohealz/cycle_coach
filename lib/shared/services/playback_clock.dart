@@ -45,7 +45,7 @@ class PlaybackClock {
   }
 
   // Played time ignores seeks and pauses. Time left follows the actual
-  // queue position, including skips and the current pass through a pre loop.
+  // queue position, including skips and the current pass through a loop.
   Duration get sectionElapsed =>
       _played +
       (_sectionStarted == null ? Duration.zero : elapsed() - _sectionStarted!);
@@ -119,7 +119,7 @@ class PlaybackClock {
         final start = i == index ? position : Duration.zero;
         if (end > start) progress += end - start;
       }
-      if (kind == PlaylistKind.pre && target == kind && plan.nativeLoop) {
+      if (plan.nativeLoop == target && kind == target) {
         // The queue can wrap back to the same occurrence while Dart sleeps.
         final period = plan.total(kind)!;
         final left = plan.left(next, status.position);
@@ -129,15 +129,27 @@ class PlaybackClock {
         if (delta > gap + tolerance) {
           // A backwards skip, not enough elapsed time for a wrap.
           delta = Duration.zero;
-        } else if (status.playing && period > Duration.zero) {
-          final laps = ((gap - delta).inMicroseconds / period.inMicroseconds)
-              .round();
-          final extra = period * laps;
-          if (laps > 0 && (gap - delta - extra).abs() <= tolerance) {
-            delta += extra;
-          }
         }
         progress = delta;
+      }
+      if (plan.nativeLoop == target && status.playing) {
+        // On resume the first observed cooldown song may already be on
+        // another pass. Exclude time spent finishing earlier sections.
+        final before = kind == target
+            ? Duration.zero
+            : sectionRemaining +
+                  (kind == PlaylistKind.pre
+                      ? plan.total(PlaylistKind.workout) ?? Duration.zero
+                      : Duration.zero);
+        final extra = gap - before - progress;
+        final period = plan.total(target)!;
+        if (period > Duration.zero && extra > Duration.zero) {
+          final laps = (extra.inMicroseconds / period.inMicroseconds).round();
+          if (laps > 0 &&
+              (extra - period * laps).abs() <= const Duration(seconds: 1)) {
+            progress += period * laps;
+          }
+        }
       }
       if (progress > gap) progress = gap;
     }

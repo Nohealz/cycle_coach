@@ -121,6 +121,30 @@ void main() {
     },
   );
 
+  testWidgets('silent and library starts have no artificial delay', (t) async {
+    final song = (await library.browse()).tracks.first;
+    for (final intro in [demoTracks().first, song]) {
+      final player = RidePlayer(
+        library,
+        [
+          (kind: PlaylistKind.pre, entry: intro),
+          (kind: PlaylistKind.workout, entry: song.duplicate()),
+        ],
+        elapsed: clock.now,
+        isSession: true,
+        preferences: const Preferences({'fade': 8}),
+      );
+      await player.toggle();
+      final future = player.startWorkout();
+      await t.pump();
+      expect(player.kind, PlaylistKind.workout);
+      expect(player.playing, isTrue);
+      await future;
+      await player.close();
+      player.dispose();
+    }
+  });
+
   test(
     'changing speed preserves time, pauses, cues and mixed queue transitions',
     () async {
@@ -134,7 +158,9 @@ void main() {
           (kind: PlaylistKind.post, entry: demo.duplicate()),
         ],
         elapsed: clock.now,
-        preferences: const Preferences().withValue(Pref.startWorkout, true),
+        preferences: const Preferences()
+            .withValue(Pref.startWorkout, true)
+            .withValue(Pref.loopPost, false),
       );
       addTearDown(player.dispose);
       await player.toggle();

@@ -48,7 +48,6 @@ class RidePlayer extends ChangeNotifier {
   int _epoch = 0;
   bool _busy = false,
       _disposed = false,
-      _fading = false,
       _polling = false,
       _playing = false,
       _started = false,
@@ -116,8 +115,6 @@ class RidePlayer extends ChangeNotifier {
   bool get locked => _locked;
   bool get demo => silent || isDemo(entry);
   bool get disconnected => preferences.get(Pref.disconnected);
-  bool get canFade =>
-      demo || (music is SectionAudio && (music as SectionAudio).canFade);
   CueWindow get cues => CueWindow.at(entry.cues, position);
   Duration get sectionElapsed => _clock.sectionElapsed;
   Duration get sectionRemaining => _clock.sectionRemaining;
@@ -127,16 +124,15 @@ class RidePlayer extends ChangeNotifier {
   int first(PlaylistKind section) => _plan.first(section);
   int? get following => index + 1 < queue.length ? index + 1 : null;
   Boundary get boundary => _plan.boundaryAt(index);
-  int? get nextIndex =>
-      boundary == Boundary.repeat ? first(PlaylistKind.pre) : following;
-  int get lastPre => _plan.lastPre;
-  bool get repeatsPre => _plan.repeatsPre;
+  int? get nextIndex => boundary == Boundary.repeat ? first(kind) : following;
+  bool repeats(PlaylistKind section) => _plan.repeats(section);
+  bool repeatsAt(int i) => _plan.boundaryAt(i) == Boundary.repeat;
 
-  Future<bool> turnOffPreRepeat() async {
-    if (locked || busy || !repeatsPre) return false;
+  Future<bool> turnOffRepeat(PlaylistKind section) async {
+    if (locked || busy || !repeats(section)) return false;
     var changed = false;
     await _command(() async {
-      if (kind == PlaylistKind.pre && _plan.hasRun) {
+      if (_plan.nativeLoop == section) {
         try {
           // The native player can loop the entire section while Dart sleeps.
           // Change repeat in place without stopping or seeking the music.
@@ -146,7 +142,7 @@ class RidePlayer extends ChangeNotifier {
           return;
         }
       }
-      _plan.stopRepeating();
+      _plan.stopRepeating(section);
       changed = true;
     });
     return changed;
@@ -307,7 +303,6 @@ class RidePlayer extends ChangeNotifier {
           ? failure.message
           : 'Playback stopped. Check your library access and connection, then try again.';
     } finally {
-      _fading = false;
       _startingWorkout = false;
       _busy = false;
       _operation!.complete();
@@ -514,27 +509,7 @@ class RidePlayer extends ChangeNotifier {
       _interrupted = false;
       _startingWorkout = true;
       _notify();
-      final fade = Duration(seconds: preferences.get(Pref.fade));
-      final span = fade < length - position ? fade : length - position;
-      if (span > Duration.zero && _plan.hasRun && _plan.playable(target)) {
-        if (await _plan.transition(target, span)) {
-          // MusicKit has already started the workout. Don't reload or play
-          // again, which would cut the transition and restart the first song.
-          _clock.changeTrack(target);
-          _clock.position = _base = Duration.zero;
-          _clock.start();
-          return;
-        }
-      } else if (span > Duration.zero && canFade) {
-        _fading = true;
-        if (demo) {
-          await Future<void>.delayed(span);
-        } else {
-          await (music as SectionAudio).fadeOut(span);
-        }
-      }
-      _fading = false;
-      if (!_aborted) await _move(target, true);
+      await _move(target, true);
     });
   }
 
@@ -551,7 +526,7 @@ class RidePlayer extends ChangeNotifier {
     if (resume) _hidden = false;
     if (_connection.stopPending || (_hidden && _plan.hasRun)) return;
     final rejoin = resume && _connection.loaded && _plan.hasRun;
-    if ((busy && !_fading) || _polling || (!_playing && !rejoin) || _disposed) {
+    if (busy || _polling || (!_playing && !rejoin) || _disposed) {
       return;
     }
     _polling = true;
@@ -582,12 +557,6 @@ class RidePlayer extends ChangeNotifier {
         _beginClock();
         _notify();
       }
-      // A manual start owns the transition. Keep showing the live clock,
-      // even if the outgoing track ends before the fade completes.
-      if (_fading) {
-        if (previous != position) _notify();
-        return;
-      }
       if (status.ended) {
         final action = boundary;
         final next = nextIndex;
@@ -617,7 +586,7 @@ class RidePlayer extends ChangeNotifier {
         _notify();
       }
     } catch (failure) {
-      if (!_disposed && !_fading && epoch == _epoch) {
+      if (!_disposed && epoch == _epoch) {
         await _command(_stop);
         if (_connection.stopPending) return;
         _playbackError = failure is LibraryIssue

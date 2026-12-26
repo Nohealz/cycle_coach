@@ -245,27 +245,22 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
   }
 
   @override
-  Future<bool> transitionToWorkout(List<Entry> tracks, Duration fade) async =>
-      await _call('startWorkout', {
-        'tracks': _rows(tracks),
-        'seconds': fade.inMilliseconds / 1000,
-      }, seconds: 60) ==
-      true;
-
-  @override
   Future<void> loadQueue(
     List<Entry> tracks, {
     required int start,
-    required bool repeat,
+    int? repeatFrom,
     required bool inClass,
   }) async {
-    if (start < 0 || start >= tracks.length) {
+    if (start < 0 ||
+        start >= tracks.length ||
+        (repeatFrom != null &&
+            (!inClass || repeatFrom < 0 || repeatFrom >= tracks.length))) {
       throw const LibraryIssue('missing');
     }
     await _call('loadQueue', {
       'tracks': _rows(tracks),
       'start': start,
-      'repeat': repeat,
+      if (repeatFrom != null) 'repeatFrom': repeatFrom,
       'inClass': inClass,
     }, seconds: 60);
   }
@@ -277,7 +272,7 @@ class AppleMusicConnector implements MusicConnector, DeviceLibrary, QueueAudio {
       if (id == null) throw const LibraryIssue('missing');
       await _call('load', {'id': id}, seconds: 30);
     } else {
-      await loadQueue([e], start: 0, repeat: false, inClass: false);
+      await loadQueue([e], start: 0, inClass: false);
     }
   }
 

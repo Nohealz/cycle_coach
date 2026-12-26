@@ -23,6 +23,9 @@ class _TransportState extends State<Transport> {
   Widget build(BuildContext context) {
     final p = widget.player;
     final reviewId = p.reviewId;
+    // Keep the manual shortcut from Pre to Workout. At the end of a
+    // repeating cooldown, Next returns to its first song.
+    final skipTo = p.following ?? p.nextIndex;
     final max = p.length.inMilliseconds.toDouble();
     final disabled = p.busy || p.locked || max <= 0;
     final narrow =
@@ -157,9 +160,9 @@ class _TransportState extends State<Transport> {
             if (p.queue.length > 1)
               IconButton(
                 tooltip: 'Next track',
-                onPressed: disabled || p.index + 1 >= p.queue.length
+                onPressed: disabled || skipTo == null || skipTo == p.index
                     ? null
-                    : () => p.select(p.index + 1, continuePlaying: p.playing),
+                    : () => p.select(skipTo, continuePlaying: p.playing),
                 icon: const Icon(Icons.skip_next_rounded),
               ),
           ],

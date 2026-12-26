@@ -112,15 +112,15 @@ void main() {
       await launch(t, rides: [sampleRide()]);
       await tap(t, 'Classes');
       await tap(t, 'Edit');
-      final pre = _section(PlaylistKind.pre);
-      final open = t.getSize(pre).height;
+      final workout = find.byKey(const ValueKey('header-workout'));
+      final open = t.getTopLeft(workout).dy;
       await t.tap(find.text('Pre-Workout'));
       await t.pump();
       await t.pump(AppMotion.expand ~/ 2);
-      final mid = t.getSize(pre).height;
+      final mid = t.getTopLeft(workout).dy;
       await t.pumpAndSettle();
       expect(mid, lessThan(open));
-      expect(mid, greaterThan(t.getSize(pre).height));
+      expect(mid, greaterThan(t.getTopLeft(workout).dy));
       expect(find.text('1. Warm-up'), findsNothing);
       expect(find.text('1. Cadence push'), findsOneWidget);
       await tap(t, 'Workout');
@@ -216,6 +216,215 @@ void main() {
     },
   );
 
+  testWidgets('header adds to a closed section on a narrow phone', (t) async {
+    t.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await launch(t, empty: true, size: const Size(320, 568));
+    await tap(t, 'Create Class');
+    await t.enterText(find.byType(TextField).first, 'Morning');
+    await tap(t, 'Pre-Workout');
+    await tap(t, 'Workout');
+    final add = find.byTooltip('Add song to Workout');
+    await t.ensureVisible(add);
+    await t.pumpAndSettle();
+    await t.tap(add);
+    await t.pumpAndSettle();
+    await tap(t, 'Use silent demo tracks');
+    await tap(t, 'Warm-up');
+    await tap(t, 'Add (1)');
+    expect(_in(PlaylistKind.workout, find.text('1. Warm-up')), findsOneWidget);
+    expect(find.text('OK'), findsNothing);
+    expect(t.testTextInput.isVisible, isFalse);
+    await tap(t, 'Save');
+    await tap(t, 'Classes');
+    await tap(t, 'Edit');
+    expect(_in(PlaylistKind.workout, find.text('1. Warm-up')), findsOneWidget);
+    expect(_in(PlaylistKind.pre, find.text('0 songs')), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'section clear confirms the exact scope and stays in the draft until Save',
+    (t) async {
+      final original = sampleRide();
+      await launch(t, rides: [original]);
+      await tap(t, 'Classes');
+      await tap(t, 'Edit');
+      final clear = find.byTooltip('Clear all songs in Workout');
+      await t.ensureVisible(clear);
+      await t.pumpAndSettle();
+      await t.tap(clear);
+      await t.pumpAndSettle();
+      expect(find.text('Clear Workout?'), findsOneWidget);
+      expect(find.textContaining('Remove 2 songs'), findsOneWidget);
+      await tap(t, 'Cancel');
+      expect(find.text('1. Cadence push'), findsOneWidget);
+      await t.tap(clear);
+      await t.pumpAndSettle();
+      await tap(t, 'Clear all');
+      expect(_in(PlaylistKind.workout, find.text('0 songs')), findsOneWidget);
+      await t.ensureVisible(clear);
+      await t.pumpAndSettle();
+      await t.tap(clear);
+      await t.pumpAndSettle();
+      expect(find.text('Clear Workout?'), findsNothing);
+      expect(_in(PlaylistKind.workout, find.text('Add Song')), findsOneWidget);
+      expect((await LocalStorageService().load()).single.entries, hasLength(4));
+      await tap(t, 'Save');
+      await tap(t, 'Classes');
+      final saved = (await LocalStorageService().load()).single;
+      expect(saved.sections[PlaylistKind.workout], isEmpty);
+      for (final k in [PlaylistKind.pre, PlaylistKind.post]) {
+        expect(
+          saved.sections[k]!.single.toJson(),
+          original.sections[k]!.single.toJson(),
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'Select checks placements across sections and preserves another copy',
+    (t) async {
+      final original = sampleRide();
+      final sameSong = original.sections[PlaylistKind.workout]!.first
+          .duplicate()
+          .withTheme('Again');
+      final plan = Ride(
+        id: original.id,
+        name: 'Session',
+        updatedAt: original.updatedAt,
+        createdAt: original.createdAt,
+        sections: {
+          ...original.sections,
+          PlaylistKind.post: [sameSong],
+        },
+      );
+      await launch(t, rides: [plan]);
+      await tap(t, 'Classes');
+      await tap(t, 'Edit');
+      await t.tap(find.byTooltip('Track options').first);
+      await t.pumpAndSettle();
+      await tap(t, 'Select');
+      expect(find.text('1 selected'), findsOneWidget);
+      await tap(t, '1. Cadence push');
+      expect(find.text('2 selected'), findsOneWidget);
+      await tap(t, 'Delete');
+      expect(find.text('Delete 2 songs?'), findsOneWidget);
+      await tap(t, 'Cancel');
+      expect(find.text('2 selected'), findsOneWidget);
+      await tap(t, 'Delete');
+      await t.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await t.pumpAndSettle();
+      expect(find.text('1. Warm-up'), findsNothing);
+      expect(find.text('1. Rolling hills'), findsOneWidget);
+      expect(find.text('Save'), findsOneWidget);
+      await tap(t, 'Save');
+      await tap(t, 'Classes');
+      final saved = (await LocalStorageService().load()).single;
+      expect(saved.sections[PlaylistKind.pre], isEmpty);
+      expect(
+        saved.sections[PlaylistKind.workout]!.single.song.id,
+        original.sections[PlaylistKind.workout]!.last.song.id,
+      );
+      expect(
+        saved.sections[PlaylistKind.post]!.single.toJson(),
+        sameSong.toJson(),
+      );
+    },
+  );
+
+  testWidgets('back cancels selection without making the draft dirty', (
+    t,
+  ) async {
+    await launch(t, rides: [ride('1')]);
+    await tap(t, 'Classes');
+    await tap(t, 'Edit');
+    await t.tap(find.byTooltip('Track options').first);
+    await t.pumpAndSettle();
+    await tap(t, 'Select');
+    await tap(t, '1. Track A1');
+    expect(find.text('0 selected'), findsOneWidget);
+    await tap(t, 'Delete');
+    expect(find.byType(AlertDialog), findsNothing);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Save'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Classes'), findsOneWidget);
+    expect(find.text('Discard changes?'), findsNothing);
+  });
+
+  testWidgets('Select keeps the chosen row visible deep in a long section', (
+    t,
+  ) async {
+    final base = ride('long');
+    final plan = Ride(
+      id: base.id,
+      name: base.name,
+      createdAt: base.createdAt,
+      updatedAt: base.updatedAt,
+      sections: {
+        PlaylistKind.workout: [for (var i = 0; i < 30; i++) track('W$i')],
+      },
+    );
+    await launch(t, rides: [plan], size: const Size(375, 667));
+    await tap(t, 'Classes');
+    await tap(t, 'Edit');
+    final song = find.text('14. Track W13');
+    await t.scrollUntilVisible(
+      song,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await Scrollable.ensureVisible(t.element(song), alignment: .4);
+    await t.pumpAndSettle();
+    final options = find.descendant(
+      of: find.byKey(const ValueKey('W13')),
+      matching: find.byTooltip('Track options'),
+    );
+    await t.tap(options);
+    await t.pumpAndSettle();
+    await tap(t, 'Select');
+    expect(song.hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Add song to Workout'), findsNothing);
+    expect(find.byTooltip('Clear all songs in Workout'), findsNothing);
+    await t.tap(find.byTooltip('Cancel selection'));
+    await t.pumpAndSettle();
+    expect(song.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('holding a song title lifts its row before moving it', (t) async {
+    await launch(t, rides: [ride('1')]);
+    await tap(t, 'Classes');
+    await tap(t, 'Edit');
+    final title = find.text('1. Track A1');
+    final finger = await t.startGesture(t.getCenter(title));
+    await t.pump(const Duration(milliseconds: 550));
+    await t.pump(const Duration(milliseconds: 210));
+    final floating = find.byKey(const ValueKey('moving-song'));
+    expect(floating, findsOneWidget);
+    expect(
+      t
+          .widget<Material>(
+            find
+                .descendant(of: floating, matching: find.byType(Material))
+                .first,
+          )
+          .elevation,
+      greaterThan(10),
+    );
+    for (var step = 0; step < 9; step++) {
+      await finger.moveBy(const Offset(0, 16));
+      await t.pump(const Duration(milliseconds: 24));
+    }
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(floating, findsNothing);
+    expect(find.text('2. Track A1'), findsOneWidget);
+  });
+
   testWidgets('dragging after reopening moves the warning with its song', (
     t,
   ) async {
@@ -264,6 +473,56 @@ void main() {
       'A1',
     ]);
   });
+
+  testWidgets(
+    'only the active section stays pinned, including after collapsing it',
+    (t) async {
+      final base = ride('sticky');
+      final plan = Ride(
+        id: base.id,
+        name: base.name,
+        createdAt: base.createdAt,
+        updatedAt: base.updatedAt,
+        sections: {
+          for (final kind in PlaylistKind.values)
+            kind: [for (var i = 0; i < 7; i++) track('${kind.name}$i')],
+        },
+      );
+      await launch(t, rides: [plan], size: const Size(375, 667));
+      await tap(t, 'Classes');
+      await tap(t, 'Edit');
+      final scroll = find.byType(Scrollable).first;
+      final top = t.getTopLeft(scroll).dy;
+      for (final kind in PlaylistKind.values) {
+        final target = find.text('5. Track ${kind.name}4');
+        await t.scrollUntilVisible(target, 200, scrollable: scroll);
+        await t.pumpAndSettle();
+        final header = find.byKey(ValueKey('header-${kind.name}'));
+        expect(t.getTopLeft(header).dy, closeTo(top, 1));
+        expect(find.text(kind.title).hitTestable(), findsOneWidget);
+        final add = find.byTooltip('Add song to ${kind.title}');
+        final clear = find.byTooltip('Clear all songs in ${kind.title}');
+        expect(add.hitTestable(), findsOneWidget);
+        expect(clear.hitTestable(), findsOneWidget);
+        expect(t.getCenter(add).dy, closeTo(t.getCenter(clear).dy, 1));
+        expect(
+          t.getCenter(add).dy,
+          closeTo(t.getCenter(find.text(kind.title)).dy, 1),
+        );
+        await t.drag(scroll, const Offset(0, -90));
+        await t.pumpAndSettle();
+        expect(t.getTopLeft(header).dy, closeTo(top, 1));
+        if (kind == PlaylistKind.workout) {
+          await tap(t, 'Workout');
+          expect(find.text('Post-Workout').hitTestable(), findsOneWidget);
+          expect(target, findsNothing);
+        }
+      }
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsNothing);
+    },
+  );
 
   testWidgets(
     'a collapsed section stays closed after scrolling through a long workout',

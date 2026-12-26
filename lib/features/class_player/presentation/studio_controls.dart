@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
 import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
-import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'controls.dart';
@@ -263,7 +262,6 @@ class StudioFooter extends StatelessWidget {
 
   Widget startButton() {
     final color = sectionColor(PlaylistKind.workout, p.preferences);
-    final fade = p.preferences.get(Pref.fade);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: SizedBox(
@@ -284,18 +282,9 @@ class StudioFooter extends StatelessWidget {
               : null,
           icon: const Icon(Icons.skip_next_rounded),
           label: MotionSwap(
-            (p.startingWorkout, p.playing),
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(p.startingWorkout ? 'Starting Workout…' : 'Start Workout'),
-                if (p.playing && !p.startingWorkout && fade > 0 && p.canFade)
-                  Text(
-                    '  ·  ${fade}s fade',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-              ],
+            p.startingWorkout,
+            child: Text(
+              p.startingWorkout ? 'Starting Workout…' : 'Start Workout',
             ),
           ),
         ),

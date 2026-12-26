@@ -60,7 +60,7 @@ class LiveTimeline extends StatelessWidget {
   }
 
   final TrackActions actions;
-  final VoidCallback turnOffRepeat;
+  final ValueChanged<PlaylistKind> turnOffRepeat;
   final int? expanded;
   final bool compact;
 
@@ -82,10 +82,10 @@ class LiveTimeline extends StatelessWidget {
           (anchor == null || anchor!.index == index);
       return (live ? upcoming.skip(1) : upcoming).toList(growable: false);
     }
-    // Earlier pre-workout songs are still ahead on the next pass of a loop.
+    // Earlier songs in this section are still ahead on the next pass of a loop.
     if (p.hasStarted &&
         index < p.index &&
-        !(p.kind == PlaylistKind.pre && p.repeatsPre)) {
+        !(p.queue[index].kind == p.kind && p.repeats(p.kind))) {
       return const [];
     }
     return cues;
@@ -159,21 +159,20 @@ class LiveTimeline extends StatelessWidget {
               headerInPanel: inPanel || (lead && layout.foldCurrent),
               actions: actions,
             ),
-            if (index == p.lastPre && p.repeatsPre)
+            if (p.repeatsAt(index))
               TextButton.icon(
-                onPressed: p.locked || p.busy ? null : turnOffRepeat,
+                onPressed: p.locked || p.busy
+                    ? null
+                    : () => turnOffRepeat(track.kind),
                 style: TextButton.styleFrom(
-                  foregroundColor: sectionColor(
-                    PlaylistKind.pre,
-                    p.preferences,
-                  ),
+                  foregroundColor: sectionColor(track.kind, p.preferences),
                 ),
                 icon: const Icon(Icons.repeat_rounded, size: 20),
                 label: Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   children: [
-                    const Text('Pre-workout repeats'),
+                    Text('${track.kind.label}-workout repeats'),
                     if (lead &&
                         index == p.index &&
                         p.cues.next == null &&

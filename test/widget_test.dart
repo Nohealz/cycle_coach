@@ -82,19 +82,21 @@ void main() {
     );
   }
   testWidgets(
-    'Start Workout fade is adjustable and defaults to three seconds on iPhone',
+    'post repeat defaults on and can be saved separately from pre and autoplay',
     (t) async {
-      await launch(t);
+      await launch(t, size: const Size(320, 568));
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await tap(t, 'Playback');
-      await tap(t, 'Start Workout fade');
-      expect(find.widgetWithText(ListTile, '3 seconds'), findsWidgets);
-      await tap(t, '5 seconds');
-      expect(find.widgetWithText(ListTile, '5 seconds'), findsOneWidget);
-      await tap(t, 'Start Workout fade');
-      await tap(t, 'Off');
-      expect(find.widgetWithText(ListTile, 'Off'), findsOneWidget);
+      expect(find.text('Start Workout fade'), findsNothing);
+      await tap(t, 'Start cooldown automatically');
+      await tap(t, 'Repeat post-workout');
+      final store = PreferenceStore();
+      addTearDown(store.dispose);
+      await store.ready;
+      expect(store.current.get(Pref.loopPost), isFalse);
+      expect(store.current.get(Pref.loopPre), isTrue);
+      expect(store.current.get(Pref.startPost), isFalse);
     },
   );
 
@@ -245,6 +247,53 @@ void main() {
       isNot(saved.last.entries.first.song.id),
     );
   });
+  testWidgets('phone preview starts immediately and loops just the cooldown', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1080, 940);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({PreferenceStore.key: '{"fade":8}'});
+    var now = Duration.zero;
+    await t.pumpWidget(previewApp(PreviewLibrary(PreviewClock(() => now))));
+    await t.pumpAndSettle();
+    await tap(t, 'Try sample class');
+    await tap(t, 'Play');
+    expect(find.textContaining('s fade'), findsNothing);
+    await tap(t, 'Start Workout');
+    expect(find.text('Seated push'), findsOneWidget);
+    Future<void> advance(int seconds) async {
+      now += Duration(seconds: seconds);
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pumpAndSettle();
+    }
+
+    await advance(210);
+    expect(find.text('Start the climb'), findsOneWidget);
+    await advance(240);
+    await advance(100);
+    expect(find.text('Slow the pedals'), findsOneWidget);
+    expect(find.text('REPEAT'), findsOneWidget);
+    expect(find.text('Post-workout repeats'), findsOneWidget);
+    await advance(80);
+    expect(find.text('Easy spin'), findsOneWidget);
+    expect(find.text('Seated push'), findsNothing);
+    await tap(t, 'Post-workout repeats');
+    await tap(t, 'Turn off');
+    await advance(180);
+    expect(find.text('Replay'), findsOneWidget);
+    await t.tap(find.byTooltip('End class'));
+    await t.pumpAndSettle();
+    expect(find.text('End class?'), findsNothing);
+    expect(find.text('Open player'), findsOneWidget);
+    final store = PreferenceStore();
+    addTearDown(store.dispose);
+    await store.ready;
+    expect(store.current.get(Pref.loopPost), isFalse);
+    expect(store.current.get(Pref.loopPre), isTrue);
+  });
+
   testWidgets('phone preview preserves a draft across sizes and rotation', (
     t,
   ) async {

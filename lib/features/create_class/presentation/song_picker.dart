@@ -31,12 +31,17 @@ class _PickerState extends ConsumerState<SongPicker>
     with WidgetsBindingObserver {
   late final MusicConnector music = ref.read(musicProvider);
   final search = TextEditingController();
+  final searchFocus = FocusNode();
+
+  void dismissSearch() =>
+      searchFocus.unfocus(disposition: UnfocusDisposition.scope);
   final scroll = ScrollController();
   final selected = <String, Entry>{};
   final demoTracksList = demoTracks();
   List<Entry> tracks = [];
   List<_Playlist> playlists = [];
   _Playlist? playlist;
+  String playlistFilter = '';
   LibraryAccess access = LibraryAccess.undetermined;
   String? error;
   bool demo = false, showLists = false, busy = false, picking = false;
@@ -79,6 +84,7 @@ class _PickerState extends ConsumerState<SongPicker>
     WidgetsBinding.instance.removeObserver(this);
     debounce?.cancel();
     scroll.dispose();
+    searchFocus.dispose();
     search.dispose();
     super.dispose();
   }
@@ -91,6 +97,7 @@ class _PickerState extends ConsumerState<SongPicker>
     playlist = null;
     nextOffset = null;
     showLists = false;
+    playlistFilter = '';
     search.clear();
     selected.removeWhere((_, entry) => entry.song.source == music.source);
   }
@@ -151,7 +158,7 @@ class _PickerState extends ConsumerState<SongPicker>
   Future<void> load({bool append = false, bool all = false}) async {
     debounce?.cancel();
     final current = ++generation;
-    final term = search.text.trim();
+    final term = showLists ? '' : search.text.trim();
     if (!append) resetScroll();
     setState(() {
       busy = true;
@@ -195,6 +202,13 @@ class _PickerState extends ConsumerState<SongPicker>
   }
 
   void searchChanged(String input) {
+    // Playlist names arrive with the first library page. Filter locally so
+    // typing cannot switch tabs or invalidate an in-flight library refresh.
+    if (showLists) {
+      setState(() => playlistFilter = input);
+      resetScroll();
+      return;
+    }
     debounce?.cancel();
     generation++;
     setState(() {
@@ -212,7 +226,12 @@ class _PickerState extends ConsumerState<SongPicker>
     debounce?.cancel();
     generation++;
     resetScroll();
-    search.clear();
+    if (lists && playlist != null) {
+      search.text = playlistFilter;
+    } else {
+      if (open == null) playlistFilter = '';
+      search.clear();
+    }
     setState(() {
       showLists = lists;
       playlist = open;
@@ -391,6 +410,14 @@ class _PickerState extends ConsumerState<SongPicker>
         nextOffset == null &&
         tracks.isNotEmpty &&
         tracks.every((e) => selected.containsKey(keyOf(e)));
+    final filter = playlistFilter.trim().toLowerCase();
+    final lists = !showLists
+        ? null
+        : filter.isEmpty
+        ? playlists
+        : playlists
+              .where((p) => p.name.toLowerCase().contains(filter))
+              .toList(growable: false);
     final header = <Widget>[
       if (demo) ...[
         const Text(
@@ -426,17 +453,26 @@ class _PickerState extends ConsumerState<SongPicker>
               label: const Text('Open iPhone music picker'),
             ),
           ),
-        CupertinoSearchTextField(
-          controller: search,
-          placeholder: searchPlaylist
-              ? 'Search this playlist'
-              : 'Search your library',
-          backgroundColor: panel,
-          itemColor: muted,
-          style: const TextStyle(color: Colors.white, fontSize: 16),
-          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
-          onChanged: searchChanged,
-          onSubmitted: (_) => load(),
+        TapRegion(
+          onTapOutside: (_) => dismissSearch(),
+          child: CupertinoSearchTextField(
+            controller: search,
+            focusNode: searchFocus,
+            placeholder: showLists
+                ? 'Search playlists'
+                : searchPlaylist
+                ? 'Search this playlist'
+                : 'Search your library',
+            backgroundColor: panel,
+            itemColor: muted,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+            padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
+            onChanged: searchChanged,
+            onSubmitted: (_) {
+              dismissSearch();
+              if (!showLists) load();
+            },
+          ),
         ),
         const SizedBox(height: 14),
         CupertinoSlidingSegmentedControl<bool>(
@@ -505,13 +541,14 @@ class _PickerState extends ConsumerState<SongPicker>
             onPressed: () => load(append: true),
             child: const Text('Load more'),
           )
-        else if (error == null &&
-            (showLists ? playlists.isEmpty : tracks.isEmpty))
+        else if (error == null && (lists?.isEmpty ?? tracks.isEmpty))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 22),
             child: Text(
               showLists
-                  ? 'No saved playlists. Create one in Music, then refresh.'
+                  ? (filter.isEmpty
+                        ? 'No saved playlists. Create one in Music, then refresh.'
+                        : 'No matching playlists.')
                   : search.text.trim().isNotEmpty
                   ? (searchPlaylist
                         ? 'No matching songs in this playlist.'
@@ -524,11 +561,11 @@ class _PickerState extends ConsumerState<SongPicker>
           ),
       ],
     ];
-    final lists = showLists ? playlists : null;
     final entries = tracks;
     final count = demo ? 0 : lists?.length ?? entries.length;
     return ListView.builder(
       controller: scroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       itemCount: header.length + count + footer.length,
       itemBuilder: (context, index) {
@@ -601,6 +638,16 @@ class _PickerState extends ConsumerState<SongPicker>
             ),
           ),
           actions: [
+            ListenableBuilder(
+              listenable: searchFocus,
+              builder: (_, _) => searchFocus.hasFocus
+                  ? IconButton(
+                      tooltip: 'Hide keyboard',
+                      icon: const Icon(Icons.keyboard_hide_outlined),
+                      onPressed: dismissSearch,
+                    )
+                  : const SizedBox.shrink(),
+            ),
             if (music.supported && (demo || connected))
               TextButton(
                 onPressed: switchSource,

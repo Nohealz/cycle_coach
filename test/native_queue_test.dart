@@ -14,9 +14,9 @@ class _Native extends FakeMusic implements QueueAudio {
   bool get supportsQueue => true;
   List<String> ids = [];
   int first = -1;
-  bool loop = false;
-  bool allowTransition = false, failRepeat = false;
-  Duration? fade;
+  int? repeatFrom;
+  bool get loop => repeatFrom == 0;
+  bool failRepeat = false;
   bool failStop = false;
 
   @override
@@ -28,36 +28,21 @@ class _Native extends FakeMusic implements QueueAudio {
   @override
   Future<void> disableRepeat() async {
     if (failRepeat) throw const LibraryIssue('bridge');
-    loop = false;
+    repeatFrom = null;
     calls.add('repeat off');
-  }
-
-  @override
-  Future<bool> transitionToWorkout(
-    List<Entry> tracks,
-    Duration duration,
-  ) async {
-    fade = duration;
-    if (!allowTransition) return false;
-    loop = false;
-    ids = tracks.map((e) => e.song.id).toList();
-    current = ids.first;
-    seconds = 0;
-    calls.add('transition $current');
-    return true;
   }
 
   @override
   Future<void> loadQueue(
     List<Entry> tracks, {
     required int start,
-    required bool repeat,
+    int? repeatFrom,
     required bool inClass,
   }) async {
     expect(inClass, true);
     ids = tracks.map((e) => e.song.id).toList();
     first = start;
-    loop = repeat;
+    this.repeatFrom = repeatFrom;
     current = ids[first];
     ended = false;
     calls.add('queue $current');
@@ -223,7 +208,7 @@ void main() {
         expect(player.index, 0);
         expect(music.calls, ['queue pre2', 'play']);
         await player.startWorkout();
-        expect(music.fade, const Duration(seconds: 3));
+        expect(music.repeatFrom, 2);
         expect(music.loop, isFalse);
         expect(music.ids, ['A1', 'B1', 'C1']);
         expect(music.calls, ['queue pre2', 'play', 'stop', 'queue A1', 'play']);
@@ -237,14 +222,14 @@ void main() {
         await player.toggle();
         music.seconds = 42;
         await player.sample();
-        expect(player.repeatsPre, isTrue);
+        expect(player.repeats(PlaylistKind.pre), isTrue);
         music.failRepeat = true;
-        expect(await player.turnOffPreRepeat(), isFalse);
-        expect(player.repeatsPre, isTrue);
+        expect(await player.turnOffRepeat(PlaylistKind.pre), isFalse);
+        expect(player.repeats(PlaylistKind.pre), isTrue);
         expect(music.playing, isTrue);
         music.failRepeat = false;
-        expect(await player.turnOffPreRepeat(), isTrue);
-        expect(player.repeatsPre, isFalse);
+        expect(await player.turnOffRepeat(PlaylistKind.pre), isTrue);
+        expect(player.repeats(PlaylistKind.pre), isFalse);
         expect(player.position.inSeconds, 42);
         expect(music.loop, isFalse);
         expect(music.calls, ['queue pre1', 'play', 'repeat off']);
@@ -259,19 +244,16 @@ void main() {
     );
 
     test(
-      'native transition respects the fade and cooldown gate without reloading',
+      'Start Workout loads the workout once and respects a manual cooldown gate',
       () async {
-        player = make(
-          defaults.withValue(Pref.fade, 5).withValue(Pref.startPost, false),
-        );
-        music.allowTransition = true;
+        player = make(defaults.withValue(Pref.startPost, false));
         await player.toggle();
         elapsed = const Duration(seconds: 42);
         await player.sample();
         await player.startWorkout();
-        expect(music.fade, const Duration(seconds: 5));
+        expect(music.repeatFrom, isNull);
         expect(music.ids, ['A1', 'B1']);
-        expect(music.calls, ['queue pre1', 'play', 'transition A1']);
+        expect(music.calls, ['queue pre1', 'play', 'stop', 'queue A1', 'play']);
         expect(player.kind, PlaylistKind.workout);
         expect(player.sectionElapsed, Duration.zero);
         expect(player.playing, isTrue);
@@ -285,20 +267,86 @@ void main() {
       },
     );
 
-    test('fade off uses a direct start and bypasses the transition', () async {
-      player = make(defaults.withValue(Pref.fade, 0));
-      music.allowTransition = true;
-      await player.toggle();
-      await player.startWorkout();
-      expect(music.fade, isNull);
-      expect(music.calls, ['queue pre1', 'play', 'stop', 'queue A1', 'play']);
-    });
+    test(
+      'manual cooldown starts repeat from the beginning even on the second song',
+      () async {
+        queue.add((kind: PlaylistKind.post, entry: track('C2')));
+        player = make(defaults.withValue(Pref.startPost, false));
+        await player.select(5, continuePlaying: true);
+        expect(music.ids, ['C1', 'C2']);
+        expect(music.loop, isTrue);
+        expect(music.first, 1);
+        expect(player.nextIndex, 4);
+        music.current = 'C1';
+        elapsed = const Duration(seconds: 245);
+        music.seconds = 5;
+        await player.sample();
+        expect(player.index, 4);
+        expect(player.sectionElapsed.inSeconds, 245);
+        expect(await player.turnOffRepeat(PlaylistKind.post), isTrue);
+        expect(player.position.inSeconds, 5);
+        expect(music.calls, ['queue C2', 'play', 'repeat off']);
+        expect(player.repeats(PlaylistKind.pre), isTrue);
+      },
+    );
+
+    test(
+      'background cooldown passes exclude the workout from the loop and freeze its end',
+      () async {
+        player = make(through);
+        await player.toggle();
+        expect(music.repeatFrom, 4);
+        player.enterBackground();
+        elapsed = const Duration(seconds: 1450);
+        music.current = 'C1';
+        music.seconds = 10;
+        await player.sample(resume: true);
+        expect(player.index, 4);
+        expect(player.sectionElapsed.inSeconds, 490);
+        expect(player.sectionRemaining.inSeconds, 230);
+        expect(player.workoutEnd, DateTime(2026, 1, 1, 8, 16));
+        player.enterBackground();
+        elapsed += const Duration(seconds: 480);
+        await player.sample(resume: true);
+        expect(player.sectionElapsed.inSeconds, 970);
+        expect(player.workoutEnd, DateTime(2026, 1, 1, 8, 16));
+        expect(music.calls, ['queue pre1', 'play']);
+      },
+    );
+
+    test(
+      'turning off future cooldown repeat leaves a live pre loop alone',
+      () async {
+        player = make(defaults);
+        await player.toggle();
+        expect(await player.turnOffRepeat(PlaylistKind.post), isTrue);
+        expect(music.loop, isTrue);
+        expect(music.calls, ['queue pre1', 'play']);
+        await player.startWorkout();
+        expect(music.repeatFrom, isNull);
+        expect(music.ids, ['A1', 'B1', 'C1']);
+      },
+    );
+
+    test(
+      'an armed cooldown loop can be cancelled before workout finishes',
+      () async {
+        player = make(defaults);
+        await player.select(2, continuePlaying: true);
+        expect(music.repeatFrom, 2);
+        expect(await player.turnOffRepeat(PlaylistKind.post), isTrue);
+        expect(music.repeatFrom, isNull);
+        expect(music.calls, ['queue A1', 'play', 'repeat off']);
+        expect(music.current, 'A1');
+      },
+    );
 
     test(
       'rejoin the actual cue after multiple automatic background changes',
       () async {
-        player = make(through);
+        player = make(through.withValue(Pref.loopPost, false));
         await player.toggle();
+        expect(music.repeatFrom, isNull);
         expect(music.ids, ['pre1', 'pre2', 'A1', 'B1', 'C1']);
         elapsed = const Duration(seconds: 770);
         music.current = 'B1';
@@ -372,6 +420,28 @@ void main() {
         await player.toggle();
         expect(music.ids, ['pre1']);
         expect(music.loop, isFalse);
+      },
+    );
+
+    test(
+      'a partial cooldown queue returns to its silent first track',
+      () async {
+        final silent = track(
+          'intro',
+        ).song.copyWith(source: 'demo', appleMusicId: null);
+        queue.insert(4, (kind: PlaylistKind.post, entry: Entry(silent)));
+        player = make(defaults);
+        await player.select(5, continuePlaying: true);
+        expect(music.ids, ['C1']);
+        expect(music.repeatFrom, isNull);
+        expect(player.nextIndex, 4);
+        music.ended = true;
+        music.playing = false;
+        music.seconds = 240;
+        await player.sample();
+        expect(player.index, 4);
+        expect(player.playing && player.demo, isTrue);
+        expect(music.calls, ['queue C1', 'play', 'stop']);
       },
     );
 

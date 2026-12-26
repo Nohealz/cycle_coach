@@ -18,13 +18,12 @@ abstract interface class QueueAudio {
   bool get supportsQueue;
   Future<void> disableRepeat();
 
-  /// Request a transition from the live entry, or return false when the
-  /// platform requires a direct switch.
-  Future<bool> transitionToWorkout(List<Entry> tracks, Duration fade);
+  /// A zero offset repeats the full queue. A positive offset repeats only
+  /// the cooldown songs after the rest of the queue has played once.
   Future<void> loadQueue(
     List<Entry> tracks, {
     required int start,
-    required bool repeat,
+    int? repeatFrom,
     required bool inClass,
   });
 }
@@ -136,12 +135,6 @@ abstract interface class DeviceLibrary {
   Future<PickedSongs?> pick({required bool single});
   Future<void> openSettings();
   Future<Uint8List?> artwork(String id, {String? librarySongId});
-}
-
-/// A connector can fade its own audio. Never use a system or route volume here.
-abstract interface class SectionAudio {
-  bool get canFade;
-  Future<void> fadeOut(Duration duration);
 }
 
 /// Only the active connector may resolve its own library references. A song

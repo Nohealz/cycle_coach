@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Flutter
 import Foundation
 import MusicKit
@@ -228,7 +229,7 @@ actor LibraryResolver {
   }
 }
 
-/// MusicKit owns the whole contiguous run, including any pre-workout loop.
+/// MusicKit owns the whole contiguous run, including section loops.
 /// Dart owns the section policy. No timers or Dart callbacks advance a native run.
 @MainActor
 final class MusicKitTransport {
@@ -245,13 +246,17 @@ final class MusicKitTransport {
   private var lastTime: TimeInterval = 0
   private var lastTick: TimeInterval?
   private var looping = false
+  private var pendingLoop: Int?
+  private var queueObserver: AnyCancellable?
   private var inClass = false
   private var previousAlerts: Bool?
   private var explicitPause = false
 
   func stop() {
     generation += 1
-    if #available(iOS 18.0, *) { player.transition = .none }
+    queueObserver = nil
+    pendingLoop = nil
+    looping = false
     if !tracks.isEmpty {
       player.stop()
       player.queue = ApplicationMusicPlayer.Queue(for: [MusicKit.Song]())
@@ -273,8 +278,12 @@ final class MusicKitTransport {
     let (entries, ordered) = try await resolve(rows, ticket: ticket)
     tracks = ordered
     index = start
-    looping = args["repeat"] as? Bool == true
     inClass = args["inClass"] as? Bool == true
+    let repeatFrom = args["repeatFrom"] as? Int
+    if let repeatFrom {
+      guard inClass, rows.indices.contains(repeatFrom) else { throw TransportError.missing }
+      looping = repeatFrom == 0
+    }
     player.queue = ApplicationMusicPlayer.Queue(entries, startingAt: entries[start])
     player.state.shuffleMode = .off
     let repeatMode: MusicKit.MusicPlayer.RepeatMode = looping ? .all : .none
@@ -283,6 +292,18 @@ final class MusicKitTransport {
     guard ticket == generation else { throw TransportError.cancelled }
     guard player.queue.entries.count == tracks.count else { throw TransportError.changed }
     player.playbackTime = 0
+    if let repeatFrom, repeatFrom > 0 {
+      pendingLoop = repeatFrom
+      // Observe the native queue even when Flutter's clock is suspended.
+      queueObserver = player.queue.objectWillChange
+        .merge(with: player.state.objectWillChange)
+        .sink { [weak self] _ in
+          Task { @MainActor [weak self] in
+            guard let self, self.generation == ticket else { return }
+            self.activateCooldownLoop()
+          }
+        }
+    }
   }
 
   private func resolve(_ rows: [[String: Any]], ticket: Int) async throws
@@ -310,62 +331,38 @@ final class MusicKitTransport {
     return (entries, ordered)
   }
 
-  private func disableRepeat() {
-    player.state.repeatMode = MusicKit.MusicPlayer.RepeatMode.none
-    looping = false
+  // Repeat-all is safe only once the queue contains cooldown entries alone.
+  // Keep the actual playing entry, including its ID and current playback time.
+  private func activateCooldownLoop() {
+    guard let start = pendingLoop, player.state.playbackStatus == .playing,
+          let current = player.queue.currentEntry else { return }
+    let entries = player.queue.entries
+    guard entries.count == tracks.count,
+          let offset = entries.enumerated().first(where: { $0.element.id == current.id })?.offset,
+          offset >= start else { return }
+
+    pendingLoop = nil
+    queueObserver = nil
+    var tail = ApplicationMusicPlayer.Queue.Entries()
+    tail.append(contentsOf: entries.dropFirst(start))
+    player.queue.entries = tail
+    // If a route rejects the edit, leave repeat off. The normal end-of-run
+    // handling in Flutter can start a standalone cooldown queue instead.
+    guard player.queue.entries.map(\.id) == tail.map(\.id) else { return }
+    tracks.removeFirst(start)
+    index = offset - start
+    let time = player.playbackTime
+    lastTime = time.isFinite ? min(tracks[index].duration, max(0, time)) : 0
+    guard player.queue.currentEntry?.id == current.id else { return }
+    player.state.repeatMode = MusicKit.MusicPlayer.RepeatMode.all
+    looping = true
   }
 
-  // MusicKit owns the mix. Keep the playing occurrence in the queue, then
-  // ask for one transition. Never adjust the phone or output route volume.
-  private func startWorkout(_ args: [String: Any]) async throws -> Bool {
-    guard #available(iOS 18.0, *), inClass,
-          let seconds = (args["seconds"] as? NSNumber)?.doubleValue,
-          seconds.isFinite, seconds > 0, seconds <= 8,
-          let rows = args["tracks"] as? [[String: Any]], !rows.isEmpty,
-          player.state.playbackStatus == .playing,
-          let current = player.queue.currentEntry else { return false }
-    let ticket = generation
-    let (entries, ordered) = try await resolve(rows, ticket: ticket)
-    guard ticket == generation else { throw TransportError.cancelled }
-    guard player.state.playbackStatus == .playing,
-          player.queue.currentEntry?.id == current.id,
-          let offset = player.queue.entries.enumerated().first(where: { $0.element.id == current.id })?.offset,
-          tracks.indices.contains(offset) else { return false }
-
-    var handoff = ApplicationMusicPlayer.Queue.Entries()
-    handoff.append(current)
-    handoff.append(contentsOf: entries)
-    disableRepeat()
-    player.transition = .crossfade(options: .init(duration: seconds))
-    player.queue.entries = handoff
-    // A direct start is still possible if the route can't edit or skip.
-    do {
-      if player.queue.currentEntry?.id == current.id {
-        try await player.skipToNextEntry()
-      }
-    } catch {
-      guard ticket == generation else { throw TransportError.cancelled }
-      player.transition = .none
-      return false
-    }
-    guard ticket == generation else { throw TransportError.cancelled }
-    guard player.queue.entries.count == handoff.count,
-          player.queue.currentEntry?.id == player.queue.entries.dropFirst().first?.id,
-          player.state.playbackStatus == .playing else {
-      player.transition = .none
-      return false
-    }
-    tracks = [tracks[offset]] + ordered
-    index = 1
-    lastTime = 0
-    lastTick = ProcessInfo.processInfo.systemUptime
-    // Limit this preference to the handoff, keeping later cue clocks aligned.
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-      guard let self, self.generation == ticket else { return }
-      self.player.transition = .none
-    }
-    return true
+  private func disableRepeat() {
+    queueObserver = nil
+    pendingLoop = nil
+    player.state.repeatMode = MusicKit.MusicPlayer.RepeatMode.none
+    looping = false
   }
 
   private func play() async throws {
@@ -393,6 +390,7 @@ final class MusicKitTransport {
   }
 
   private func position() throws -> [String: Any] {
+    activateCooldownLoop()
     guard tracks.indices.contains(index) else { throw TransportError.missing }
     let state = player.state.playbackStatus
     let playing = state == .playing || state == .seekingForward || state == .seekingBackward
@@ -404,7 +402,9 @@ final class MusicKitTransport {
       player.queue.entries.enumerated().first { $0.element.id == entry.id }?.offset
     }
     if let offset = offset, !tracks.indices.contains(offset) { throw TransportError.changed }
-    if playing && current != nil && offset == nil { throw TransportError.changed }
+    if playing && (player.queue.entries.count != tracks.count || (current != nil && offset == nil)) {
+      throw TransportError.changed
+    }
 
     // A stopped queue can reset to the first item before Flutter resumes.
     // Require evidence of reaching its tail. Never treat a call as an advance.
@@ -468,9 +468,6 @@ final class MusicKitTransport {
         return
       case "loadQueue": try await load(args)
       case "disableRepeat": disableRepeat()
-      case "startWorkout":
-        reply(try await startWorkout(args))
-        return
       case "play": try await play()
       case "pause":
         explicitPause = true

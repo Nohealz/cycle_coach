@@ -158,7 +158,8 @@ class _StudioState extends ConsumerState<_Studio> {
     p.error,
     p.trackProblems,
     p.checkingTracks,
-    p.repeatsPre,
+    p.repeats(PlaylistKind.pre),
+    p.repeats(PlaylistKind.post),
     p.cues.current?.id,
   );
 
@@ -306,20 +307,27 @@ class _StudioState extends ConsumerState<_Studio> {
     }
   }
 
-  Future<void> turnOffRepeat() async {
-    if (p.locked || p.busy || !p.repeatsPre) return;
+  Future<void> turnOffRepeat(PlaylistKind section) async {
+    if (p.locked || p.busy || !p.repeats(section)) return;
+    final pre = section == PlaylistKind.pre;
+    final label = section.title.toLowerCase();
+    final after =
+        pre &&
+            (p.first(PlaylistKind.workout) >= 0 ||
+                p.first(PlaylistKind.post) >= 0)
+        ? 'The playlist will finish this pass and wait for you to continue.'
+        : 'Music will stop after the last song in this pass.';
     final confirmed = await confirm(
       context,
-      'Turn off pre-workout repeat?',
-      'This also turns off Repeat pre-workout in Settings. '
-          'The playlist will finish this pass and wait for you to continue.',
+      'Turn off $label repeat?',
+      'This also turns off Repeat $label in Settings. $after',
       'Turn off',
     );
     if (!confirmed || !mounted) return;
     final settings = ref.read(preferencesProvider.notifier);
-    if (!await p.turnOffPreRepeat()) return;
+    if (!await p.turnOffRepeat(section)) return;
     try {
-      await settings.set(Pref.loopPre, false);
+      await settings.set(pre ? Pref.loopPre : Pref.loopPost, false);
     } catch (_) {
       if (mounted) {
         notice(

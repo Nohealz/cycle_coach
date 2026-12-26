@@ -409,7 +409,7 @@ void main() {
     'pre repeat marker keeps every section reachable and confirms before saving',
     (t) async {
       final music = await start(t, rides: [plan(pre: true)]);
-      expect(find.byIcon(Icons.repeat_rounded), findsOneWidget);
+      expect(find.text('Pre-workout repeats'), findsOneWidget);
       await t.drag(
         find.byKey(const ValueKey('timeline')),
         const Offset(0, -500),
@@ -423,7 +423,7 @@ void main() {
       await tap(t, 'Cancel');
       await tap(t, 'Pre-workout repeats');
       await tap(t, 'Turn off');
-      expect(find.byIcon(Icons.repeat_rounded), findsNothing);
+      expect(find.text('Pre-workout repeats'), findsNothing);
       expect(music.calls, ['load Intro', 'play']);
       final store = PreferenceStore();
       addTearDown(store.dispose);
@@ -438,6 +438,42 @@ void main() {
     },
   );
 
+  testWidgets(
+    'post repeat follows the last cue and can be turned off in place',
+    (t) async {
+      final music = await start(
+        t,
+        rides: [plan(count: 1)],
+        size: const Size(320, 568),
+      );
+      await sample(t, music, 240, ended: true);
+      expect(music.current, 'End');
+      await sample(t, music, 80);
+      expect(find.text('REPEAT'), findsOneWidget);
+      expect(find.text('FINISH'), findsNothing);
+      await sample(t, music, 240, ended: true);
+      expect(music.current, 'End');
+      expect(music.playing, isTrue);
+      await sample(t, music, 80);
+      final before = [...music.calls];
+      await tap(t, 'Post-workout repeats');
+      expect(find.text('Turn off post-workout repeat?'), findsOneWidget);
+      await tap(t, 'Cancel');
+      await tap(t, 'Post-workout repeats');
+      await tap(t, 'Turn off');
+      expect(music.calls, before);
+      expect(find.text('Post-workout repeats'), findsNothing);
+      expect(find.text('FINISH'), findsOneWidget);
+      final store = PreferenceStore();
+      addTearDown(store.dispose);
+      await store.ready;
+      expect(store.current.get(Pref.loopPost), isFalse);
+      expect(store.current.get(Pref.loopPre), isTrue);
+      await sample(t, music, 240, ended: true);
+      expect(music.playing, isFalse);
+    },
+  );
+
   testWidgets('auto advance into workout suppresses the repeat marker', (
     t,
   ) async {
@@ -446,7 +482,7 @@ void main() {
       rides: [plan(pre: true)],
       prefs: '{"startWorkout":true}',
     );
-    expect(find.byIcon(Icons.repeat_rounded), findsNothing);
+    expect(find.text('Pre-workout repeats'), findsNothing);
     await sample(t, music, 240, ended: true);
     expect(music.current, 'W0');
     expect(find.text('Start Workout'), findsNothing);
@@ -696,7 +732,8 @@ void main() {
       final music = await start(
         t,
         rides: [r.replaceEntry(end)],
-        prefs: '{"reduce":true,"playerSize":1.25,"cueSize":1.4,"countUp":true}',
+        prefs:
+            '{"loopPost":false,"reduce":true,"playerSize":1.25,"cueSize":1.4,"countUp":true}',
         size: const Size(320, 568),
       );
       await sample(t, music, 231);

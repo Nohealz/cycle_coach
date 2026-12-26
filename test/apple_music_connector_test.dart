@@ -144,14 +144,15 @@ void main() {
             expect(call.arguments['librarySongId'], songId);
             return null;
           case 'loadQueue':
-          case 'startWorkout':
             final entry = call.arguments['tracks'].single;
             expect(entry['librarySongId'], songId);
             expect(entry['libraryRating'], 'Clean');
             expect(entry['libraryPlaylistId'], playlistId);
-            if (call.method == 'loadQueue') {
-              expect(call.arguments['inClass'], isFalse);
-            }
+            expect(
+              call.arguments['inClass'],
+              methods.where((m) => m == 'loadQueue').length == 2,
+            );
+            expect(call.arguments.containsKey('repeatFrom'), isFalse);
             return true;
           default:
             fail('Unexpected method: ${call.method}');
@@ -164,11 +165,8 @@ void main() {
       expect(saved.song.id, isNot(picked.song.id));
       await music.artwork(songId, librarySongId: saved.librarySongId);
       await music.load(saved);
-      expect(
-        await music.transitionToWorkout([saved], const Duration(seconds: 3)),
-        isTrue,
-      );
-      expect(methods, ['browse', 'artwork', 'loadQueue', 'startWorkout']);
+      await music.loadQueue([saved], start: 0, inClass: true);
+      expect(methods, ['browse', 'artwork', 'loadQueue', 'loadQueue']);
       final manual = Entry.fromJson(
         saved.withLibrarySongId('another').toJson(),
       );
@@ -392,18 +390,11 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         methods.add(call.method);
         if (call.method == 'disableRepeat') return null;
-        if (call.method == 'startWorkout') {
-          expect(call.arguments, {
-            'tracks': [nextRow],
-            'seconds': 2.5,
-          });
-          return true;
-        }
         if (call.method == 'loadQueue') {
           expect(call.arguments, {
             'tracks': [firstRow, nextRow],
             'start': 1,
-            'repeat': true,
+            'repeatFrom': 0,
             'inClass': true,
           });
           return null;
@@ -421,25 +412,30 @@ void main() {
       await music.loadQueue(
         [first, next],
         start: 1,
-        repeat: true,
+        repeatFrom: 0,
         inClass: true,
       );
       final sample = await music.position();
       expect(sample.occurrence, next.song.id);
       expect(sample.position.inMilliseconds, 11250);
       await music.disableRepeat();
-      expect(
-        await music.transitionToWorkout([
-          next,
-        ], const Duration(milliseconds: 2500)),
-        isTrue,
+      expect(methods, ['loadQueue', 'position', 'disableRepeat']);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'loadQueue');
+        expect(call.arguments['repeatFrom'], 1);
+        expect(call.arguments['tracks'], [firstRow, nextRow]);
+        return null;
+      });
+      await music.loadQueue(
+        [first, next],
+        start: 0,
+        inClass: true,
+        repeatFrom: 1,
       );
-      expect(methods, [
-        'loadQueue',
-        'position',
-        'disableRepeat',
-        'startWorkout',
-      ]);
+      await expectLater(
+        music.loadQueue([first], start: 0, inClass: true, repeatFrom: 1),
+        throwsA(isA<LibraryIssue>()),
+      );
     },
   );
 }

@@ -11,21 +11,12 @@ import 'package:cycle_coach/features/classes/domain/sample_ride.dart';
 import 'package:cycle_coach/shared/services/local_storage_service.dart';
 import 'fixtures.dart';
 
-class LocalMusic extends FakeMusic implements SectionAudio {
-  @override
-  bool canFade = true;
+class LocalMusic extends FakeMusic {
   bool failStop = false;
   @override
   Future<void> stop() async {
     if (failStop) throw StateError('Stop failed');
     await super.stop();
-  }
-
-  final fade = Completer<void>();
-  @override
-  Future<void> fadeOut(Duration duration) {
-    calls.add('fade ${duration.inMilliseconds}');
-    return fade.future;
   }
 }
 
@@ -68,30 +59,20 @@ void main() {
     },
   );
   test(
-    'fade is exclusive and the section clock ignores pauses and seeks',
+    'Start Workout is exclusive and the section clock ignores pauses and seeks',
     () async {
       await p.toggle();
       time += const Duration(seconds: 61);
       final start = p.startWorkout();
+      expect(p.startingWorkout, isTrue);
       await p.startWorkout();
       await p.select(3);
       await p.sample();
-      expect(music.calls, ['load pre', 'play', 'fade 3000']);
-      expect(p.startingWorkout, true);
-      time += const Duration(seconds: 3);
-      music.fade.complete();
       await start;
       expect(p.playing, true);
       expect(p.index, 1);
       expect(p.sectionElapsed, Duration.zero);
-      expect(music.calls, [
-        'load pre',
-        'play',
-        'fade 3000',
-        'stop',
-        'load A1',
-        'play',
-      ]);
+      expect(music.calls, ['load pre', 'play', 'stop', 'load A1', 'play']);
       time += const Duration(seconds: 8);
       await p.seek(const Duration(seconds: 100));
       await p.toggle();
@@ -100,12 +81,10 @@ void main() {
       await p.toggle();
       time += const Duration(seconds: 10);
       expect(p.sectionElapsed.inSeconds, 18);
-      music.canFade = false;
       await p.select(3, continuePlaying: true);
       expect(p.sectionElapsed, Duration.zero);
       time += const Duration(seconds: 20);
       expect(p.sectionElapsed.inSeconds, 20);
-      expect(music.calls.where((c) => c.startsWith('fade')).length, 1);
       expect(music.current, 'C1');
     },
   );
@@ -121,7 +100,6 @@ void main() {
         wallClock: () => start.add(time),
       );
       addTearDown(player.dispose);
-      music.canFade = false;
       await player.toggle();
       time += const Duration(minutes: 1);
       music.seconds = 60;
@@ -172,6 +150,47 @@ void main() {
       );
     },
   );
+
+  test('only cooldown wraps and the workout end stays frozen', () async {
+    final queue = [
+      ...fullQueue(),
+      (kind: PlaylistKind.post, entry: track('C2')),
+    ];
+    final player = RidePlayer(
+      music,
+      queue,
+      isSession: true,
+      elapsed: () => time,
+      wallClock: () => DateTime(2026, 1, 1, 9).add(time),
+    );
+    addTearDown(player.dispose);
+    await player.select(2, continuePlaying: true);
+    time += const Duration(minutes: 4);
+    music.ended = true;
+    await player.sample();
+    final finished = player.workoutEnd;
+    expect(finished, DateTime(2026, 1, 1, 9, 4));
+    for (final song in ['C1', 'C2', 'C1', 'C2']) {
+      expect(music.current, song);
+      expect(player.workoutEnd, finished);
+      expect(player.nextIndex, song == 'C1' ? 4 : 3);
+      time += const Duration(minutes: 4);
+      music.ended = true;
+      await player.sample();
+    }
+    expect(player.sectionElapsed.inMinutes, 16);
+    expect(player.sectionRemaining.inMinutes, 8);
+    expect(await player.turnOffRepeat(PlaylistKind.post), isTrue);
+    expect(player.repeats(PlaylistKind.pre), isTrue);
+    expect(music.playing, isTrue);
+    for (final song in ['C1', 'C2']) {
+      expect(music.current, song);
+      music.ended = true;
+      await player.sample();
+    }
+    expect(player.finished, isTrue);
+    expect(player.workoutEnd, finished);
+  });
 
   test('the end stamp is captured before a manual cooldown wait', () async {
     final start = DateTime(2026, 1, 1, 9);
@@ -357,10 +376,9 @@ void main() {
     await p.toggle();
     final start = p.startWorkout();
     final end = p.close();
-    music.fade.complete();
     await Future.wait([start, end]);
     expect(p.playing, false);
-    expect(music.calls, ['load pre', 'play', 'fade 3000', 'stop']);
+    expect(music.calls, ['load pre', 'play', 'stop']);
   });
   test(
     'settings survive recreation, reject invalid values and reset without reconnecting',
@@ -371,10 +389,10 @@ void main() {
       final store = PreferenceStore();
       addTearDown(store.dispose);
       await store.ready;
-      expect(store.current.get(Pref.fade), 3);
+      expect(store.current.get(Pref.loopPost), true);
       expect(store.current.get(Pref.loopPre), true);
       await Future.wait([
-        store.set(Pref.fade, 5),
+        store.set(Pref.loopPost, false),
         store.set(Pref.disconnected, true),
         store.set(Pref.cueSize, 1.4),
       ]);
@@ -382,11 +400,11 @@ void main() {
       addTearDown(restored.dispose);
       await restored.ready;
       expect(restored.current.get(Pref.disconnected), true);
-      expect(restored.current.get(Pref.fade), 5);
+      expect(restored.current.get(Pref.loopPost), false);
       expect(restored.current.get(Pref.cueSize), 1.4);
       await restored.reset();
       expect(restored.current.get(Pref.disconnected), true);
-      expect(restored.current.get(Pref.fade), 3);
+      expect(restored.current.get(Pref.loopPost), true);
     },
   );
   test(
@@ -428,10 +446,8 @@ void main() {
       music.ended = true;
       music.seconds = 240;
       await p.sample();
-      expect(p.position.inSeconds, 240);
-      expect(music.calls.last, 'fade 1000');
-      music.fade.complete();
       await start;
+      expect(p.position, Duration.zero);
       expect(p.kind, PlaylistKind.workout);
       expect(music.calls.where((call) => call == 'load A1'), hasLength(1));
     },
