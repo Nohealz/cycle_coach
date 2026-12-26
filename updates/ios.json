@@ -3,9 +3,9 @@
   "bundle": "com.electrotraide.cycle-coach",
   "validUntil": "2026-12-27T12:00:00.000Z",
   "testflight": {
-    "latest": "0.4.9",
-    "build": 23,
+    "latest": "0.4.10",
+    "build": 24,
     "minOS": "16.0",
-    "expiresAt": "2027-03-26T23:10:26.000Z"
+    "expiresAt": "2027-03-26T23:51:13.000Z"
   }
 }
