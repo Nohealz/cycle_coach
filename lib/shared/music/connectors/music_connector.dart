@@ -152,7 +152,6 @@ extension MusicIdentity on MusicConnector {
 
   String get displayName => switch (source) {
     'preview' => 'Test library',
-    'spotify' => 'Spotify',
     _ => 'Apple Music',
   };
 
@@ -160,7 +159,6 @@ extension MusicIdentity on MusicConnector {
     final song = entry.song;
     if (source != song.source) return null;
     final id = switch (source) {
-      'spotify' => song.spotifyId,
       'apple-ios' || 'apple-web' || 'preview' => song.appleMusicId,
       _ => null,
     };

@@ -35,12 +35,20 @@ class Entry {
     Iterable<CueCard> cues = const [],
     String theme = '',
     this.recording,
-  ]) : theme = theme.trim(),
+    String? contentRating,
+  ]) : rating =
+           recording?.rating ??
+           (contentRating == 'Clean' || contentRating == 'Explicit'
+               ? contentRating
+               : null),
+       theme = theme.trim(),
        cues = List.unmodifiable(
          [...cues]..sort((a, b) => a.offset.compareTo(b.offset)),
        );
   final Song song;
   final MusicKitSelection? recording;
+  // A backup can describe the desired version without carrying a device ID.
+  final String? rating;
   String? get librarySongId => recording?.id;
 
   // A manual choice is independent of any previous playlist.
@@ -51,6 +59,7 @@ class Entry {
     cues,
     theme,
     replacement.recording,
+    replacement.rating,
   );
   final List<CueCard> cues;
 
@@ -59,17 +68,26 @@ class Entry {
   String get displayTitle => theme.isEmpty ? song.title : theme;
   String get displaySubtitle =>
       theme.isEmpty ? song.artist : '${song.title} · ${song.artist}';
-  Entry withTheme(String value) => Entry(song, cues, value, recording);
-  Entry withCues(List<CueCard> value) => Entry(song, value, theme, recording);
+  Entry._themed(Entry source, String value)
+    : song = source.song,
+      recording = source.recording,
+      rating = source.rating,
+      cues = source.cues,
+      theme = value.trim();
+  Entry withTheme(String value) => Entry._themed(this, value);
+  Entry withCues(List<CueCard> value) =>
+      Entry(song, value, theme, recording, rating);
   Entry duplicate() => Entry(
     song.copyWith(id: newId()),
     cues.map((c) => c.copyWith(id: newId())),
     theme,
     recording,
+    rating,
   );
   Map<String, dynamic> toJson() => {
     'song': song.toJson(),
     if (theme.isNotEmpty) 'theme': theme,
+    if (rating != null && recording == null) 'contentRating': rating,
     if (recording case final selected?) ...{
       'librarySongId': selected.id,
       if (selected.playlistId != null) 'libraryPlaylistId': selected.playlistId,
@@ -88,6 +106,7 @@ class Entry {
             playlistId: data['libraryPlaylistId'] as String?,
             rating: data['libraryRating'] as String?,
           ),
+    data['contentRating'] as String?,
   );
 }
 
@@ -167,11 +186,61 @@ class Ride {
   );
 }
 
-String encodeLibrary(List<Ride> rides) => jsonEncode({
-  'format': 'cycle-coach',
-  'version': 2,
-  'rides': rides.map((r) => r.toJson()).toList(),
-});
+String _snapshot(Iterable<String> records) =>
+    '{"format":"cycle-coach","version":2,"rides":[${records.join(',')}]}';
+
+String encodeLibrary(List<Ride> rides) =>
+    _snapshot(rides.map((r) => jsonEncode(r.toJson())));
+
+/// A Ride and all its contents are immutable. Weak keys let removed classes
+/// and their encodings be collected without keeping a second library alive.
+class LibraryEncoder {
+  final _cached = Expando<({String json, List<String> ids})>();
+
+  String encode(List<Ride> rides) {
+    final ids = <String>{};
+    final records = <String>[];
+    for (final ride in rides) {
+      final record = _cached[ride] ??= (
+        ids: _validatedIds(ride),
+        json: jsonEncode(ride.toJson()),
+      );
+      _register(ids, record.ids);
+      records.add(record.json);
+    }
+    return _snapshot(records);
+  }
+}
+
+// Cross-class collisions must be checked even for cached placements.
+void _register(Set<String> seen, List<String> ids) {
+  for (final id in ids) {
+    if (!seen.add(id)) throw const FormatException('Duplicate library ID.');
+  }
+}
+
+List<String> _validatedIds(Ride ride) {
+  if (ride.id.isEmpty || ride.name.trim().isEmpty || ride.entries.isEmpty) {
+    throw const FormatException('Invalid class.');
+  }
+  final ids = [ride.id];
+  for (final entry in ride.entries) {
+    final song = entry.song;
+    if (song.id.isEmpty ||
+        song.title.trim().isEmpty ||
+        song.duration.isNegative) {
+      throw const FormatException('Invalid track.');
+    }
+    ids.add(song.id);
+    final cueIds = <String>{};
+    for (final c in entry.cues) {
+      if (!cueIds.add(c.id) || c.title.trim().isEmpty || c.offset.isNegative) {
+        throw const FormatException('Invalid cue.');
+      }
+    }
+  }
+  return ids;
+}
 
 List<Ride> decodeLibrary(String raw) {
   final m = jsonDecode(raw);
@@ -184,29 +253,7 @@ List<Ride> decodeLibrary(String raw) {
   final rides = (m['rides'] as List).map((r) => Ride.fromJson(r)).toList();
   final ids = <String>{};
   for (final ride in rides) {
-    if (!ids.add(ride.id) ||
-        ride.id.isEmpty ||
-        ride.name.trim().isEmpty ||
-        ride.entries.isEmpty) {
-      throw const FormatException('Invalid class.');
-    }
-    for (final entry in ride.entries) {
-      final song = entry.song;
-      if (song.id.isEmpty ||
-          !ids.add(song.id) ||
-          song.title.trim().isEmpty ||
-          song.duration.isNegative) {
-        throw const FormatException('Invalid track.');
-      }
-      final cueIds = <String>{};
-      for (final c in entry.cues) {
-        if (!cueIds.add(c.id) ||
-            c.title.trim().isEmpty ||
-            c.offset.isNegative) {
-          throw const FormatException('Invalid cue.');
-        }
-      }
-    }
+    _register(ids, _validatedIds(ride));
   }
   return List.unmodifiable(rides);
 }

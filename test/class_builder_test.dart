@@ -17,6 +17,95 @@ Finder _in(PlaylistKind kind, Finder child) =>
 void main() {
   useTestFonts();
 
+  for (final reduce in [false, true]) {
+    testWidgets(
+      'a missing name returns to the top of a long draft (reduce motion $reduce)',
+      (t) async {
+        final original = sampleRide();
+        await launch(
+          t,
+          rides: [original],
+          size: const Size(320, 568),
+          prefs: '{"reduce":$reduce}',
+        );
+        await tap(t, 'Classes');
+        await tap(t, 'Edit');
+        await t.enterText(find.byType(TextField).first, '   ');
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await t.pumpAndSettle();
+        final list = find.byType(Scrollable).first;
+        await t.scrollUntilVisible(
+          find.text('Start Over'),
+          300,
+          scrollable: list,
+        );
+        await t.pumpAndSettle();
+        final position = t.state<ScrollableState>(list).position;
+        final start = position.pixels;
+        expect(start, greaterThan(500));
+        expect(find.text('Class name'), findsNothing);
+        await t.tap(find.text('Save'));
+        await t.pump();
+        await t.pump(AppMotion.expand ~/ 2);
+        expect(
+          position.pixels,
+          reduce ? equals(0) : inExclusiveRange(0, start),
+        );
+        await t.pumpAndSettle();
+        expect(position.pixels, position.minScrollExtent);
+        expect(find.text('Give this class a name.'), findsOneWidget);
+        expect(find.text('Class name'), findsOneWidget);
+        expect(
+          t.widget<TextField>(find.byType(TextField).first).focusNode!.hasFocus,
+          isTrue,
+        );
+        expect(t.testTextInput.isVisible, isTrue);
+        expect((await LocalStorageService().load()).single.name, original.name);
+        expect(find.text('Class saved'), findsNothing);
+
+        await t.enterText(find.byType(TextField).first, 'New name');
+        await tap(t, 'Save');
+        expect(find.text('Give this class a name.'), findsNothing);
+        await tap(t, 'Home');
+        expect(find.byTooltip('Settings'), findsOneWidget);
+        final saved = (await LocalStorageService().load()).single;
+        expect(saved.name, 'New name');
+        expect(
+          saved.entries.map((e) => e.song.id),
+          original.entries.map((e) => e.song.id),
+        );
+      },
+    );
+  }
+
+  testWidgets('Home after saving opens the menu and retains the new class', (
+    t,
+  ) async {
+    final music = await launch(t, empty: true, size: const Size(320, 568));
+    await tap(t, 'Create Class');
+    await t.enterText(find.byType(TextField).first, 'Friday morning');
+    await tap(t, 'Add Song');
+    await tap(t, 'Use silent demo tracks');
+    await tap(t, 'Warm-up');
+    await tap(t, 'Add (1)');
+    await tap(t, 'Save');
+    for (final label in ['Open player', 'Classes', 'Home']) {
+      expect(find.text(label).hitTestable(), findsOneWidget);
+    }
+    await tap(t, 'Home');
+    expect(find.byTooltip('Settings'), findsOneWidget);
+    expect(find.text('Create Class'), findsOneWidget);
+    expect(find.text('Class saved'), findsNothing);
+    expect(find.text('Discard changes?'), findsNothing);
+    expect(music.playing, isFalse);
+    await tap(t, 'Classes');
+    expect(find.text('Friday morning'), findsOneWidget);
+    expect(
+      (await LocalStorageService().load()).single.entries.single.song.title,
+      'Warm-up',
+    );
+  });
+
   testWidgets(
     'sections fold independently and keep totals without dirtying the class',
     (t) async {

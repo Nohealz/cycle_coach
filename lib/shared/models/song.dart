@@ -13,7 +13,8 @@ abstract class Song with _$Song {
     @DurationSecondsConverter() required Duration duration,
     String? album,
     String? artworkUrl,
-    required String source, // 'spotify' or 'apple'
+    required String source,
+    // Legacy identifiers and URLs round-trip locally but never supply playback.
     String? spotifyId,
     String? appleMusicId,
     String? previewUrl,

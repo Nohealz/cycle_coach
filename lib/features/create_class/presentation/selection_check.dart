@@ -91,7 +91,7 @@ class _SelectionCheckState extends State<_SelectionCheck> {
         } catch (_) {
           failure = const LibraryIssue('lookup_failed');
         }
-        if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+        if (!mounted || ModalRoute.of(context)?.isActive != true) return;
       }
       if (failure != null) {
         delay?.cancel();
@@ -109,14 +109,29 @@ class _SelectionCheckState extends State<_SelectionCheck> {
       index++;
       if (visible) setState(() {});
     }
-    if (mounted && ModalRoute.isCurrentOf(context) == true) {
+    if (!mounted) return;
+    if (ModalRoute.isCurrentOf(context) == true) {
       Navigator.pop(context, accepted);
+    } else {
+      // FileInbox can temporarily push import review over this dialog.
+      // Retain completed work, without popping the route above us.
+      setState(() {});
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!visible || index >= widget.songs.length) {
+    if (index >= widget.songs.length) {
+      if (ModalRoute.isCurrentOf(context) == true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && ModalRoute.isCurrentOf(context) == true) {
+            Navigator.pop(context, accepted);
+          }
+        });
+      }
+      return const SizedBox.shrink();
+    }
+    if (!visible) {
       return const SizedBox.shrink();
     }
     final problem = issue;

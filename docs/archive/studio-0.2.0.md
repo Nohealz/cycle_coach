@@ -13,7 +13,7 @@
 
 ## Playback limits
 
-The iOS 16+ MusicKit cutover supersedes the original audio instructions for this release. For crossfade availability, see the [current playback and Focus guide](class-files-and-music.md#iphone-playback).
+The iOS 16+ MusicKit cutover supersedes the original audio instructions for this release. For crossfade availability, see the [current playback and Focus guide](../class-files-and-music.md#iphone-playback).
 
 Use **Continue in background** to allow MusicKit to follow a preloaded queue through automatic boundaries. Turn it off to request a pause when leaving the app.
 

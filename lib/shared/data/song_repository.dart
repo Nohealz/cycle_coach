@@ -10,6 +10,11 @@ String? trackProblem(Entry entry, MusicConnector music) {
   if (entry.cues.any((c) => c.offset >= s.duration)) {
     return 'Cue outside track length';
   }
+  for (var i = 1; i < entry.cues.length; i++) {
+    if (entry.cues[i].offset == entry.cues[i - 1].offset) {
+      return 'Two cues start at the same time. Adjust them in Edit cues.';
+    }
+  }
   if (isDemo(entry)) return null;
   if (music.trackId(entry) == null) {
     return 'Relink this track to your library';
@@ -18,6 +23,30 @@ String? trackProblem(Entry entry, MusicConnector music) {
     return '${music.displayName} is unavailable on this device';
   }
   return null;
+}
+
+/// A single check may contain several placements of the same recording.
+/// Keep failures local to this operation so a retry always rechecks the device.
+class RecordingChecks {
+  RecordingChecks(this.music);
+  final MusicConnector music;
+  final _results = <Record, Future<bool>>{};
+
+  Future<bool> available(Entry entry) {
+    final song = entry.song;
+    final key = (
+      song.source,
+      music.trackId(entry),
+      entry.librarySongId,
+      entry.recording?.playlistId,
+      entry.rating,
+      song.title,
+      song.artist,
+      song.album,
+      song.duration,
+    );
+    return _results.putIfAbsent(key, () => music.available(entry));
+  }
 }
 
 Future<Map<String, String>> checkTracks(
@@ -29,6 +58,7 @@ Future<Map<String, String>> checkTracks(
   void Function(String id, LibraryIssue issue)? onIssue,
 }) async {
   final problems = <String, String>{};
+  final checks = RecordingChecks(music);
   bool? authorized;
   var accessProblem = 'Music library access required';
   for (final e in entries) {
@@ -71,7 +101,7 @@ Future<Map<String, String>> checkTracks(
     }
     try {
       if (cancelled?.call() == true) break;
-      if (!await music.available(e)) {
+      if (!await checks.available(e)) {
         problems[e.song.id] = music.source == 'apple-ios'
             ? 'Couldn’t verify this song. Tap Check class to retry.'
             : 'No longer in this library';

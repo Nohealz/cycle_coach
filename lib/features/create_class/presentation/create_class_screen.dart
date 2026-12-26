@@ -49,6 +49,7 @@ class _Draft extends ConsumerStatefulWidget {
 }
 
 class _DraftState extends ConsumerState<_Draft> {
+  final _draftScroll = ScrollController();
   final nameFocus = FocusNode();
   void finishName() => nameFocus.unfocus(disposition: UnfocusDisposition.scope);
   late final name = TextEditingController(text: widget.original?.name);
@@ -76,6 +77,7 @@ class _DraftState extends ConsumerState<_Draft> {
   Entry? clipboard;
   @override
   void dispose() {
+    _draftScroll.dispose();
     nameFocus.dispose();
     name.dispose();
     super.dispose();
@@ -128,8 +130,25 @@ class _DraftState extends ConsumerState<_Draft> {
   Future<void> save() async {
     if (saving) return;
     if (name.text.trim().isEmpty) {
-      nameFocus.requestFocus();
       notice(context, 'Give this class a name.');
+      final position = _draftScroll.position;
+      if (position.pixels != position.minScrollExtent) {
+        await position.moveTo(
+          position.minScrollExtent,
+          duration: AppMotion.duration(context, AppMotion.expand),
+          curve: AppMotion.ease,
+        );
+        // The list may need to rebuild the name field before it can take focus.
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted ||
+            !_draftScroll.hasClients ||
+            _draftScroll.offset > 1 ||
+            ModalRoute.isCurrentOf(context) != true ||
+            name.text.trim().isNotEmpty) {
+          return;
+        }
+      }
+      nameFocus.requestFocus();
       return;
     }
     if (sections.values.every((items) => items.isEmpty)) {
@@ -146,6 +165,7 @@ class _DraftState extends ConsumerState<_Draft> {
       shufflePre: shuffle[PlaylistKind.pre]!,
       shufflePost: shuffle[PlaylistKind.post]!,
     );
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     setState(() => saving = true);
     try {
       await ref.read(classesProvider.notifier).save(ride);
@@ -161,30 +181,49 @@ class _DraftState extends ConsumerState<_Draft> {
     }
     if (!mounted) return;
     setState(() => dirty = false);
-    final open = await showDialog<bool>(
+    final destination = await showDialog<String>(
       animationStyle: AppMotion.dialog(context),
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         title: const Text('Class saved'),
-        content: Text(ride.name),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Classes'),
+        contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 14),
+        content: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(ride.name),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  ctx,
+                  '/class-player?id=${Uri.encodeQueryComponent(ride.id)}',
+                ),
+                child: const Text('Open player'),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, '/'),
+                    child: const Text('Home'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, '/classes'),
+                    child: const Text('Classes'),
+                  ),
+                ],
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Open player'),
-          ),
-        ],
+        ),
       ),
     );
-    if (!mounted) return;
-    context.go(
-      open == true
-          ? '/class-player?id=${Uri.encodeQueryComponent(ride.id)}'
-          : '/classes',
-    );
+    if (mounted) context.go(destination ?? '/classes');
   }
 
   Future<void> add(PlaylistKind kind, {int? replace}) async {
@@ -206,6 +245,16 @@ class _DraftState extends ConsumerState<_Draft> {
     if (previous.cues.any((c) => c.offset >= track.song.duration)) {
       notice(context, 'Choose a longer track or adjust the later cues first.');
       return;
+    }
+    if (previous.rating != null && previous.rating != track.rating) {
+      final next = track.rating ?? 'Unrated';
+      final use = await confirm(
+        context,
+        'Change recording rating?',
+        'The saved version is ${previous.rating}. The selected version of ${track.song.title} is $next.',
+        'Use $next version',
+      );
+      if (!mounted || !use) return;
     }
     edit(() => list[replace] = previous.replacingSong(track));
   }
@@ -353,6 +402,7 @@ class _DraftState extends ConsumerState<_Draft> {
           child: AbsorbPointer(
             absorbing: saving,
             child: ListView(
+              controller: _draftScroll,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               children: [
                 TextField(
@@ -361,7 +411,9 @@ class _DraftState extends ConsumerState<_Draft> {
                   onTapOutside: (_) => finishName(),
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => finishName(),
-                  onChanged: (_) => edit(() {}),
+                  onChanged: (_) {
+                    if (!dirty) setState(() => dirty = true);
+                  },
                   textCapitalization: TextCapitalization.words,
                   decoration: InputDecoration(
                     suffixIcon: ListenableBuilder(
@@ -555,7 +607,7 @@ class _DraftState extends ConsumerState<_Draft> {
                       Text(
                         [
                           e.song.artist,
-                          if (e.recording?.rating case final rating?) rating,
+                          if (e.rating case final rating?) rating,
                         ].join(' · '),
                         style: const TextStyle(fontSize: 12, color: muted),
                       ),

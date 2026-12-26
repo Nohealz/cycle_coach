@@ -6,7 +6,8 @@ import MusicKit
 actor MusicKitBrowser {
   private static let pageSize = 50
   private struct Snapshot {
-    let songs: [MusicKit.Song]
+    var songs: [MusicKit.Song]
+    var tail: MusicItemCollection<MusicKit.Track>?
     let loaded: TimeInterval
   }
 
@@ -38,8 +39,9 @@ actor MusicKitBrowser {
     var lists: [MusicKit.Playlist] = []
     let songs: [MusicKit.Song]
     if let playlistID {
-      let entries = try await playlistSongs(playlistID, refresh: offset == 0 && term.isEmpty)
-      let matches = entries.lazy.filter { song in
+      let matches = try await playlistSongs(
+        playlistID, refresh: offset == 0 && term.isEmpty, minimum: offset + limit + 1
+      ) { song in
         term.isEmpty || song.title.localizedCaseInsensitiveContains(term)
           || song.artistName.localizedCaseInsensitiveContains(term)
           || (song.albumTitle ?? "").localizedCaseInsensitiveContains(term)
@@ -72,37 +74,59 @@ actor MusicKitBrowser {
 
   // A playlist can include music that isn't separately saved in Songs.
   // Keep recent snapshots for paging and consecutive lookups during a check.
-  private func playlistSongs(_ id: String, refresh: Bool) async throws -> [MusicKit.Song] {
+  private func playlistSongs(_ id: String, refresh: Bool, minimum: Int,
+                             matching: (MusicKit.Song) -> Bool) async throws -> [MusicKit.Song] {
     let now = ProcessInfo.processInfo.systemUptime
-    if !refresh, let saved = snapshots[id], now - saved.loaded < 45 { return saved.songs }
-    snapshots[id] = nil
-    var request = MusicLibraryRequest<MusicKit.Playlist>()
-    request.filter(matching: \.id, equalTo: MusicItemID(id))
-    guard let list = try await request.response().items.first(where: { $0.id.rawValue == id })
-    else { throw TransportError.missing }
-    let loaded = try await list.with([.tracks], preferredSource: .library)
-    var batch = loaded.tracks
-    var songs: [MusicKit.Song] = []
-    while let tracks = batch {
-      for track in tracks {
-        if case let .song(song) = track { songs.append(song) }
+    var snapshot: Snapshot
+    if !refresh, let saved = snapshots[id], now - saved.loaded < 45 {
+      snapshot = saved
+    } else {
+      snapshots[id] = nil
+      var request = MusicLibraryRequest<MusicKit.Playlist>()
+      request.filter(matching: \.id, equalTo: MusicItemID(id))
+      guard let list = try await request.response().items.first(where: { $0.id.rawValue == id })
+      else { throw TransportError.missing }
+      let loaded = try await list.with([.tracks], preferredSource: .library)
+      let first = loaded.tracks
+      snapshot = Snapshot(songs: [], tail: first, loaded: now)
+      if let first {
+        for track in first {
+          if case let .song(song) = track { snapshot.songs.append(song) }
+        }
       }
-      guard tracks.hasNextBatch else { break }
-      batch = try await tracks.nextBatch(limit: 100)
     }
-    if snapshots.count >= 2, let oldest = snapshots.min(by: { $0.value.loaded < $1.value.loaded }) {
+    // Cache unfiltered pages. Stop after one lookahead row or an exact match.
+    var matches = snapshot.songs.filter(matching)
+    while matches.count < minimum, let tail = snapshot.tail, tail.hasNextBatch {
+      snapshot.tail = try await tail.nextBatch(limit: 100)
+      guard let batch = snapshot.tail else { break }
+      for track in batch {
+        if case let .song(song) = track {
+          snapshot.songs.append(song)
+          if matching(song) { matches.append(song) }
+        }
+      }
+    }
+    // A newer refresh or a longer concurrent read may have finished first.
+    if let other = snapshots[id],
+       other.loaded > snapshot.loaded ||
+       (other.loaded == snapshot.loaded && other.songs.count > snapshot.songs.count) {
+      return matches
+    }
+    if snapshots[id] == nil, snapshots.count >= 2,
+       let oldest = snapshots.min(by: { $0.value.loaded < $1.value.loaded }) {
       snapshots[oldest.key] = nil
     }
-    snapshots[id] = Snapshot(songs: songs, loaded: now)
-    return songs
+    snapshots[id] = snapshot
+    return matches
   }
 
   func exactSong(in playlist: String, matching reference: LibraryRecording) async throws -> MusicKit.Song? {
-    let songs = try await playlistSongs(playlist, refresh: false)
-    return songs.first { song in
+    let matches = try await playlistSongs(playlist, refresh: false, minimum: 1) { song in
       song.id.rawValue == reference.lookupID && song.playParameters != nil
         && reference.identifies(LibraryRecording(song))
     }
+    return matches.first
   }
 
   private func rememberArtwork(_ song: MusicKit.Song) {

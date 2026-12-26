@@ -57,6 +57,32 @@ void main() {
       expect((await SharedPreferences.getInstance()).getString('classes'), old);
     },
   );
+  test(
+    'cached snapshots retain ordering and reject conflicts across classes',
+    () async {
+      final db = LocalStorageService();
+      final first = ride('1'), second = ride('2');
+      await db.save([first, second]);
+      final updated = first.replaceEntry(
+        first.entries.first.withTheme('Sprint'),
+      );
+      final expected = [second, updated];
+      await db.save(expected);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(LocalStorageService.key), encodeLibrary(expected));
+      final conflict = Ride(
+        id: '3',
+        name: 'Conflict',
+        createdAt: first.createdAt,
+        updatedAt: first.updatedAt,
+        sections: second.sections,
+      );
+      await expectLater(db.save([second, conflict]), throwsFormatException);
+      expect(encodeLibrary(await db.load()), encodeLibrary(expected));
+      await db.save([]);
+      expect(await db.load(), isEmpty);
+    },
+  );
   test('cold writes wait for load and run in order', () async {
     final db = LocalStorageService();
     await db.save([ride('1')]);

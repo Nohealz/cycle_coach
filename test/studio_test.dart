@@ -390,6 +390,23 @@ void main() {
     },
   );
   test(
+    'losing the clock and stop does not release an audible transport',
+    () async {
+      await p.toggle();
+      music.failStop = true;
+      music.delay = Completer<PositionSample>();
+      final read = p.sample();
+      music.delay!.completeError(StateError('Lost clock'));
+      await read;
+      expect(music.playing, isTrue);
+      expect(p.error, contains('End class'));
+      expect(await p.close(), isFalse);
+      music.failStop = false;
+      expect(await p.close(), isTrue);
+      expect(music.playing, isFalse);
+    },
+  );
+  test(
     'a stop failure keeps the session available for another attempt',
     () async {
       await p.toggle();
@@ -437,7 +454,6 @@ void main() {
       });
       final repo = ClassRepo(db);
       addTearDown(repo.dispose);
-      await repo.ready;
       await repo.deleteMany(
         (await db.load()).where(isSampleRide).map((r) => r.id).toSet(),
       );

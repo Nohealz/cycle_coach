@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.cyclecoach" "\0"
-            VALUE "FileDescription", "cycle_coach" "\0"
+            VALUE "FileDescription", "Cycle Coach" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "cycle_coach" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2025 com.cyclecoach. All rights reserved." "\0"
             VALUE "OriginalFilename", "cycle_coach.exe" "\0"
-            VALUE "ProductName", "cycle_coach" "\0"
+            VALUE "ProductName", "Cycle Coach" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

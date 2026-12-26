@@ -256,6 +256,8 @@ void main() {
     final library = PreviewLibrary(PreviewClock(() => Duration.zero));
     await t.pumpWidget(previewApp(library));
     await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('Rotate'), findsOneWidget);
+    expect(find.bySemanticsLabel('Silent library'), findsOneWidget);
     await tap(t, 'Create Class');
     await t.enterText(find.byType(TextField).first, 'Phone draft');
     for (final size in [

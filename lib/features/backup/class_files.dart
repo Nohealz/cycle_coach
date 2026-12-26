@@ -58,6 +58,8 @@ Ride _portable(Ride ride) => _mapEntries(
     ),
     e.cues,
     e.theme,
+    null,
+    e.rating,
   ),
 );
 
@@ -78,6 +80,9 @@ List<Ride> readPlans(String raw) {
   try {
     final rides = decodeLibrary(raw.trim());
     for (final e in rides.expand((r) => r.entries)) {
+      if (e.cues.map((c) => c.offset).toSet().length != e.cues.length) {
+        throw const FormatException();
+      }
       if (e.song.duration > const Duration(days: 1) ||
           e.cues.any(
             (c) =>
@@ -115,6 +120,7 @@ Future<List<Ride>> matchPlans(
     }
     (groups[_normalized(s.title)] ??= []).add(e);
   }
+  final checks = RecordingChecks(music);
   final results = <String, Entry>{};
   var current = 0;
   for (final title in groups.keys) {
@@ -138,19 +144,26 @@ Future<List<Ride>> matchPlans(
     for (final e in groups[title]!) {
       if (cancelled?.call() == true) break;
       final s = e.song;
-      final matches = candidates.where((candidate) {
-        final other = candidate.song;
-        return _normalized(s.artist) == _normalized(other.artist) &&
-            (_normalized(s.album).isEmpty ||
-                _normalized(s.album) == _normalized(other.album)) &&
-            (s.duration - other.duration).abs() <= const Duration(seconds: 1) &&
-            e.cues.every((cue) => cue.offset < other.duration);
-      });
+      final artist = _normalized(s.artist);
+      final album = _normalized(s.album);
+      final matches = candidates
+          .where((candidate) {
+            final other = candidate.song;
+            // A missing or conflicting rating needs a deliberate replacement.
+            return (e.rating == null || e.rating == candidate.rating) &&
+                artist == _normalized(other.artist) &&
+                (album.isEmpty || album == _normalized(other.album)) &&
+                (s.duration - other.duration).abs() <=
+                    const Duration(seconds: 1) &&
+                e.cues.every((cue) => cue.offset < other.duration);
+          })
+          .take(2)
+          .toList();
       if (matches.length != 1) continue;
       final candidate = matches.single;
       if (trackProblem(candidate, music) != null) continue;
       try {
-        if (!await music.available(candidate)) continue;
+        if (!await checks.available(candidate)) continue;
       } on LibraryIssue catch (issue) {
         // Leave this song unlinked, but still import the other matches.
         if (issue.isTrackIssue) continue;

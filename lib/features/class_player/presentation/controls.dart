@@ -471,84 +471,85 @@ class _CueEditorState extends State<CueEditor> with WidgetsBindingObserver {
         !mounted) {
       return;
     }
-    p.updateEntry(p.entry.withCues([...p.entry.cues]..remove(cue)));
+    setState(
+      () => p.updateEntry(p.entry.withCues([...p.entry.cues]..remove(cue))),
+    );
   }
 
   Future<void> edit([CueCard? existing]) async {
     final result = await cueForm(context, p.entry, p.position, cue: existing);
     if (result != null && mounted) {
-      p.updateEntry(
-        p.entry.withCues([
-          for (final c in p.entry.cues)
-            if (c.id != result.id) c,
-          result,
-        ]),
+      setState(
+        () => p.updateEntry(
+          p.entry.withCues([
+            for (final c in p.entry.cues)
+              if (c.id != result.id) c,
+            result,
+          ]),
+        ),
       );
     }
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: p,
-    builder: (context, _) => Scaffold(
-      appBar: AppBar(
-        leading: BackButton(onPressed: () => Navigator.pop(context, p.entry)),
-        title: const Text('Track cues'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, p.entry),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-      body: PageBody(
-        child: ListView(
-          padding: const EdgeInsets.all(18),
-          children: [
-            Text(p.entry.displayTitle, style: heading),
-            if (!p.demo || p.entry.theme.isNotEmpty)
-              Text(
-                p.entry.displaySubtitle,
-                style: const TextStyle(color: muted),
-              ),
-            const SizedBox(height: 12),
-            if (p.demo)
-              const Text('Silent rehearsal', style: TextStyle(color: aqua)),
-            Transport(p, mark: edit),
-            const Divider(),
-            if (p.entry.cues.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
-                child: Text(
-                  'Seek to a point in the track and tap Mark cue.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            for (final c in p.entry.cues)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                onTap: () => p.seek(c.offset),
-                title: Text(c.title),
-                subtitle: Text(durationToMMSS(c.offset), style: digits),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'Edit cue',
-                      onPressed: () => edit(c),
-                      icon: const Icon(Icons.edit_outlined),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete cue',
-                      onPressed: () => removeCue(c),
-                      color: Theme.of(context).colorScheme.error,
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                  ],
-                ),
-              ),
-          ],
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      leading: BackButton(onPressed: () => Navigator.pop(context, p.entry)),
+      title: const Text('Track cues'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, p.entry),
+          child: const Text('Done'),
         ),
+      ],
+    ),
+    body: PageBody(
+      child: ListView(
+        padding: const EdgeInsets.all(18),
+        children: [
+          Text(p.entry.displayTitle, style: heading),
+          if (!p.demo || p.entry.theme.isNotEmpty)
+            Text(p.entry.displaySubtitle, style: const TextStyle(color: muted)),
+          const SizedBox(height: 12),
+          if (p.demo)
+            const Text('Silent rehearsal', style: TextStyle(color: aqua)),
+          ListenableBuilder(
+            listenable: p,
+            builder: (context, _) => Transport(p, mark: edit),
+          ),
+          const Divider(),
+          if (p.entry.cues.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Text(
+                'Seek to a point in the track and tap Mark cue.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          for (final c in p.entry.cues)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              onTap: () => p.seek(c.offset),
+              title: Text(c.title),
+              subtitle: Text(durationToMMSS(c.offset), style: digits),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Edit cue',
+                    onPressed: () => edit(c),
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete cue',
+                    onPressed: () => removeCue(c),
+                    color: Theme.of(context).colorScheme.error,
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     ),
   );

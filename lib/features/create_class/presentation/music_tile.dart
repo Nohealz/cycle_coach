@@ -42,7 +42,7 @@ class MusicBadge extends StatelessWidget {
   );
 }
 
-class MusicTile extends StatefulWidget {
+class MusicTile extends StatelessWidget {
   const MusicTile({
     super.key,
     required this.entry,
@@ -59,14 +59,9 @@ class MusicTile extends StatefulWidget {
   final bool single;
   final VoidCallback onTap;
   @override
-  State<MusicTile> createState() => _MusicTileState();
-}
-
-class _MusicTileState extends State<MusicTile> {
-  @override
   Widget build(BuildContext context) {
-    final s = widget.entry.song;
-    final recording = widget.entry.recording;
+    final s = entry.song;
+    final recording = entry.recording;
     final version = [
       if (recording?.rating case final rating?) rating,
       if (recording != null && (s.album?.trim().isNotEmpty ?? false))
@@ -74,19 +69,19 @@ class _MusicTileState extends State<MusicTile> {
     ].join(' · ');
     return Semantics(
       button: true,
-      selected: widget.order != null,
-      value: widget.order == null ? null : 'Selection ${widget.order}',
+      selected: order != null,
+      value: order == null ? null : 'Selection $order',
       child: InkWell(
-        onTap: widget.onTap,
+        onTap: onTap,
         borderRadius: BorderRadius.circular(10),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(
             children: [
               TrackArtwork(
-                key: ValueKey((s.id, widget.device)),
-                entry: widget.entry,
-                device: widget.device,
+                key: ValueKey((s.id, device)),
+                entry: entry,
+                device: device,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -98,9 +93,7 @@ class _MusicTileState extends State<MusicTile> {
                       style: DefaultTextStyle.of(context).style.copyWith(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
-                        color: widget.order != null
-                            ? widget.accent
-                            : Colors.white,
+                        color: order != null ? accent : Colors.white,
                       ),
                       child: Text(
                         s.title,
@@ -131,13 +124,11 @@ class _MusicTileState extends State<MusicTile> {
               ),
               const SizedBox(width: 10),
               MotionSwap(
-                widget.order,
-                child: widget.order == null
+                order,
+                child: order == null
                     ? Icon(
-                        widget.single
-                            ? Icons.chevron_right
-                            : Icons.add_circle_outline,
-                        color: widget.accent,
+                        single ? Icons.chevron_right : Icons.add_circle_outline,
+                        color: accent,
                       )
                     : ExcludeSemantics(
                         child: Container(
@@ -146,12 +137,12 @@ class _MusicTileState extends State<MusicTile> {
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: widget.accent,
+                            color: accent,
                           ),
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              '${widget.order}',
+                              '$order',
                               style: digits.copyWith(
                                 color: ink,
                                 fontWeight: FontWeight.bold,

@@ -21,11 +21,13 @@ void main() {
       expect(music.awake, isTrue);
       await player.sample();
       expect(player.cues.remaining, const Duration(seconds: 3));
-      expect(player.cues.warning, isTrue);
+      expect(player.cues.warnsWithin(10), isTrue);
+      expect(player.cues.warnsWithin(2), isFalse);
+      expect(player.cues.warnsWithin(3), isTrue);
       await player.seek(const Duration(seconds: 70));
       expect(player.cues.current?.title, 'Climb');
       await player.seek(const Duration(seconds: 10));
-      expect(player.cues.warning, isFalse);
+      expect(player.cues.warnsWithin(10), isFalse);
       await player.toggle();
       expect(music.playing, isFalse);
       expect(music.awake, isFalse);
@@ -60,7 +62,7 @@ void main() {
           music.seconds = at;
           await rehearsal.sample();
           expect(rehearsal.cues.current != null, at >= 45);
-          expect(rehearsal.cues.warning, at >= 35 && at < 45);
+          expect(rehearsal.cues.warnsWithin(10), at >= 35 && at < 45);
         }
         music.ended = true;
         await rehearsal.sample();

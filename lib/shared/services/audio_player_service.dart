@@ -1,5 +1,8 @@
 import 'dart:async';
-import 'dart:math';
+import 'playback_clock.dart';
+import 'playback_connection.dart';
+import 'playback_queue.dart';
+export 'playback_queue.dart' show QueuedTrack, buildQueue, Boundary;
 import 'package:flutter/foundation.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,21 +16,6 @@ final _monotonic = Stopwatch()..start();
 Duration _elapsed() => _monotonic.elapsed;
 final rehearsalTimeProvider = Provider<Duration Function()>((_) => _elapsed);
 
-typedef QueuedTrack = ({PlaylistKind kind, Entry entry});
-List<QueuedTrack> buildQueue(Ride ride, {Random? random}) {
-  final queue = <QueuedTrack>[];
-  for (final kind in PlaylistKind.values) {
-    final tracks = [...ride.sections[kind]!];
-    if (ride.shuffled(kind)) tracks.shuffle(random);
-    for (final track in tracks) {
-      queue.add((kind: kind, entry: track));
-    }
-  }
-  return queue;
-}
-
-enum Boundary { advance, repeat, hold, complete }
-
 /// The only owner of the transport clock. UI navigation never calls select().
 class RidePlayer extends ChangeNotifier {
   RidePlayer(
@@ -40,47 +28,28 @@ class RidePlayer extends ChangeNotifier {
     this.isSession = false,
     this.requestFocus,
     Preferences preferences = const Preferences(),
-  }) : queue = [...tracks],
-       _preferences = preferences,
-       assert(tracks.isNotEmpty) {
-    for (final (i, q) in queue.indexed) {
-      _first.putIfAbsent(q.kind, () => i);
-    }
-    for (final q in queue.reversed) {
-      final later = _totals[q.kind] ?? Duration.zero;
-      _afterInSection.add(later);
-      _totals[q.kind] = later + q.entry.song.duration;
-    }
-  }
+  }) : _plan = PlaybackQueue(music, tracks, preferences);
+  final PlaybackQueue _plan;
+  late final _connection = PlaybackConnection(music, _plan);
+  late final _clock = PlaybackClock(_plan, elapsed, wallClock);
   final MusicConnector music;
   final Future<bool> Function(Duration remaining)? requestFocus;
   bool _askedFocus = false;
   bool _openingFocus = false;
-  bool get openingFocus => _openingFocus;
-  Preferences? _queuePolicy;
-  final Map<String, int> _queued = {};
-  final List<QueuedTrack> queue;
-  final _afterInSection = <Duration>[];
-  final _totals = <PlaylistKind, Duration>{};
-  final _first = <PlaylistKind, int>{};
+  List<QueuedTrack> get queue => _plan.queue;
   final bool keepScreenOn, silent, isSession;
   final Duration Function() elapsed;
   final DateTime Function() wallClock;
-  Preferences _preferences;
-  Preferences get preferences => _preferences;
+  Preferences get preferences => _plan.preferences;
   Timer? _timer;
   Duration _startedAt = Duration.zero;
   Duration get _demoPosition => _base + (elapsed() - _startedAt);
-  Duration _base = Duration.zero, _position = Duration.zero;
-  Duration _played = Duration.zero;
-  Duration? _sectionStarted;
-  DateTime? _workoutEndedAt;
-  int _index = 0, _epoch = 0;
+  Duration _base = Duration.zero;
+  int _epoch = 0;
   bool _busy = false,
       _disposed = false,
       _fading = false,
       _polling = false,
-      _loaded = false,
       _playing = false,
       _started = false,
       _finished = false,
@@ -113,6 +82,7 @@ class RidePlayer extends ChangeNotifier {
   Future<Map<String, String>>? _check;
   bool get checkingTracks => _check != null;
   String? get error {
+    if (_connection.stopPending) return PlaybackConnection.stopWarning;
     if (_playbackError != null || _problems.isEmpty) return _playbackError;
     final bad = queue
         .firstWhere((q) => _problems.containsKey(q.entry.song.id))
@@ -132,10 +102,10 @@ class RidePlayer extends ChangeNotifier {
       !finished &&
       !waiting;
   bool get canStartWorkout => showWorkoutStart && playing && !locked && !busy;
-  int get index => _index;
+  int get index => _clock.index;
   Entry get entry => queue[index].entry;
   PlaylistKind get kind => queue[index].kind;
-  Duration get position => _position;
+  Duration get position => _clock.position;
   Duration get length => entry.song.duration;
   bool get busy => _busy || _closing;
   bool get playing => _playing;
@@ -145,97 +115,28 @@ class RidePlayer extends ChangeNotifier {
   bool get waiting => _waiting;
   bool get locked => _locked;
   bool get demo => silent || isDemo(entry);
-  bool get disconnected => _preferences.get(Pref.disconnected);
+  bool get disconnected => preferences.get(Pref.disconnected);
   bool get canFade =>
       demo || (music is SectionAudio && (music as SectionAudio).canFade);
   CueWindow get cues => CueWindow.at(entry.cues, position);
-  // Played time ignores seeks and pauses. Time left follows the actual
-  // queue position, including skips and the current pass through a pre loop.
-  Duration get sectionElapsed =>
-      _played +
-      (_sectionStarted == null ? Duration.zero : elapsed() - _sectionStarted!);
-  Duration get sectionRemaining =>
-      length - position + _afterInSection[queue.length - 1 - index];
-
-  // Class Focus needs all planned music, including the cooldown.
-  Duration get remaining {
-    var total = sectionRemaining;
-    for (final section in PlaylistKind.values) {
-      if (section.index > kind.index) {
-        total += _totals[section] ?? Duration.zero;
-      }
-    }
-    return total;
-  }
-
-  bool get workoutEnded => _workoutEndedAt != null;
-  DateTime? get workoutEnd {
-    if (workoutEnded || kind == PlaylistKind.post) return _workoutEndedAt;
-    final workout = _totals[PlaylistKind.workout];
-    if (workout == null) return null;
-    return wallClock().add(
-      kind == PlaylistKind.pre ? workout : sectionRemaining,
-    );
-  }
-
-  void _changeTrack(int next, {Duration? nativeProgress}) {
-    final target = queue[next].kind;
-    if (kind != target || (target == PlaylistKind.workout && workoutEnded)) {
-      _played = Duration.zero;
-      _sectionStarted = null;
-      if (target != PlaylistKind.post) {
-        _workoutEndedAt = null;
-      } else if (kind == PlaylistKind.workout ||
-          (nativeProgress != null && first(PlaylistKind.workout) >= 0)) {
-        // MusicKit can already be partway into cooldown on app resume.
-        _workoutEndedAt ??= wallClock().subtract(
-          nativeProgress ?? Duration.zero,
-        );
-      }
-    }
-    _index = next;
-  }
-
-  int first(PlaylistKind section) => _first[section] ?? -1;
+  Duration get sectionElapsed => _clock.sectionElapsed;
+  Duration get sectionRemaining => _clock.sectionRemaining;
+  Duration get remaining => _clock.remaining;
+  bool get workoutEnded => _clock.workoutEnded;
+  DateTime? get workoutEnd => _clock.workoutEnd;
+  int first(PlaylistKind section) => _plan.first(section);
   int? get following => index + 1 < queue.length ? index + 1 : null;
-
-  /// A section gate takes priority over repeat. The global advance switch
-  /// always wins. Empty sections never introduce phantom tracks.
-  Boundary get boundary => _boundaryAt(index);
-  Boundary _boundaryAt(int i) {
-    final prefs = _queuePolicy ?? _preferences;
-    final next = i + 1 < queue.length ? i + 1 : null;
-    final kind = queue[i].kind;
-    final pre = kind == PlaylistKind.pre;
-    final leavesPre = pre && (next == null || queue[next].kind != kind);
-    final repeat =
-        leavesPre &&
-        prefs.get(Pref.loopPre) &&
-        (next == null || !prefs.get(Pref.startWorkout));
-    if (next == null && !repeat) return Boundary.complete;
-    if (!prefs.get(Pref.advance)) {
-      return next == null ? Boundary.complete : Boundary.hold;
-    }
-    if (repeat) return Boundary.repeat;
-    if (next == null) return Boundary.complete;
-    if (queue[next].kind == kind) return Boundary.advance;
-    final auto = prefs.get(pre ? Pref.startWorkout : Pref.startPost);
-    return auto ? Boundary.advance : Boundary.hold;
-  }
-
+  Boundary get boundary => _plan.boundaryAt(index);
   int? get nextIndex =>
       boundary == Boundary.repeat ? first(PlaylistKind.pre) : following;
-  late final int lastPre = queue.lastIndexWhere(
-    (q) => q.kind == PlaylistKind.pre,
-  );
-  bool get repeatsPre =>
-      lastPre >= 0 && _boundaryAt(lastPre) == Boundary.repeat;
+  int get lastPre => _plan.lastPre;
+  bool get repeatsPre => _plan.repeatsPre;
 
   Future<bool> turnOffPreRepeat() async {
     if (locked || busy || !repeatsPre) return false;
     var changed = false;
     await _command(() async {
-      if (kind == PlaylistKind.pre && _queued.isNotEmpty) {
+      if (kind == PlaylistKind.pre && _plan.hasRun) {
         try {
           // The native player can loop the entire section while Dart sleeps.
           // Change repeat in place without stopping or seeking the music.
@@ -245,8 +146,7 @@ class RidePlayer extends ChangeNotifier {
           return;
         }
       }
-      _queuePolicy = _queuePolicy?.withValue(Pref.loopPre, false);
-      _preferences = _preferences.withValue(Pref.loopPre, false);
+      _plan.stopRepeating();
       changed = true;
     });
     return changed;
@@ -254,8 +154,8 @@ class RidePlayer extends ChangeNotifier {
 
   void configure(Preferences prefs) {
     if (_disposed) return;
-    final before = _preferences;
-    _preferences = prefs;
+    final before = preferences;
+    _plan.preferences = prefs;
     if (before.get(Pref.preflight) != prefs.get(Pref.preflight) ||
         before.get(Pref.disconnected) != disconnected) {
       _checked = false;
@@ -285,6 +185,7 @@ class RidePlayer extends ChangeNotifier {
         changed.cues,
         changed.theme,
         queue[i].entry.recording,
+        queue[i].entry.rating,
       ),
       kind: queue[i].kind,
     );
@@ -356,7 +257,7 @@ class RidePlayer extends ChangeNotifier {
   Future<void> _awake(bool on) async {
     if (!keepScreenOn) return;
     try {
-      await music.keepAwake(on && _preferences.get(Pref.awake));
+      await music.keepAwake(on && preferences.get(Pref.awake));
     } catch (_) {
       /* Wake lock is best effort. */
     }
@@ -365,22 +266,14 @@ class RidePlayer extends ChangeNotifier {
   void _cancel() {
     _epoch++;
     _timer?.cancel();
-    if (_sectionStarted != null) {
-      _played = sectionElapsed;
-      _sectionStarted = null;
-    }
+    _clock.pause();
     if (_playing) unawaited(_awake(false));
     _playing = false;
   }
 
   Future<void> _stop() async {
     _cancel();
-    _queued.clear();
-    _queuePolicy = null;
-    if (_loaded) {
-      await music.stop();
-      _loaded = false;
-    }
+    await _connection.stop();
   }
 
   Future<void> _command(Future<void> Function() action) async {
@@ -392,6 +285,7 @@ class RidePlayer extends ChangeNotifier {
     _playbackIssue = null;
     _notify();
     try {
+      if (_connection.stopPending) await _stop();
       await action();
       if (_disposed || _closing) {
         await _stop();
@@ -399,15 +293,12 @@ class RidePlayer extends ChangeNotifier {
         await _pause();
       }
     } catch (failure) {
-      _cancel();
-      if (_loaded) {
-        try {
-          await music.stop();
-        } catch (_) {}
+      try {
+        await _stop();
+      } catch (_) {
+        _playbackError = PlaybackConnection.stopWarning;
+        return;
       }
-      _loaded = false;
-      _queued.clear();
-      _queuePolicy = null;
       if (failure is LibraryIssue &&
           (failure.summary != null || failure.copies.isNotEmpty)) {
         _playbackIssue = failure;
@@ -429,73 +320,17 @@ class RidePlayer extends ChangeNotifier {
   Future<void> _prepare() async {
     if (_aborted || demo) return;
     if (disconnected) throw const LibraryIssue('disconnected');
-    if (_loaded) return;
+    if (_connection.loaded) return;
     if (music.trackId(entry) == null || !music.supported) {
       throw const LibraryIssue('missing');
     }
     await music.authorize();
     if (_aborted) return;
-    _loaded = true;
-    if (music case final QueueAudio audio
-        when audio.supportsQueue && isSession) {
-      await _loadRun(audio);
-    } else {
-      await music.load(entry);
-    }
-  }
-
-  bool _playable(int i) =>
-      !isDemo(queue[i].entry) && music.trackId(queue[i].entry) != null;
-
-  /// A run stops before a manual gate, a silent track or a missing reference.
-  int _runEnd(int start) {
-    var last = start;
-    while (_boundaryAt(last) == Boundary.advance && _playable(last + 1)) {
-      last++;
-    }
-    return last;
-  }
-
-  List<Entry> _run(int start, int last) => [
-    for (var i = start; i <= last; i++) queue[i].entry,
-  ];
-
-  void _rememberRun(int start, List<Entry> entries) {
-    _queued.clear();
-    for (final (i, e) in entries.indexed) {
-      _queued[e.song.id] = start + i;
-    }
-  }
-
-  /// Queue the entire pre section when looping, even when starting partway in.
-  Future<void> _loadRun(QueueAudio audio) async {
-    _queuePolicy = _preferences;
-    final last = _runEnd(index);
-    var start = index;
-    var repeat = false;
-    if (_boundaryAt(last) == Boundary.repeat) {
-      final pre = first(PlaylistKind.pre);
-      repeat = true;
-      for (var i = pre; i < index; i++) {
-        if (!_playable(i)) {
-          repeat = false;
-          break;
-        }
-      }
-      if (repeat) start = pre;
-    }
-    final tracks = _run(start, last);
-    _rememberRun(start, tracks);
-    await audio.loadQueue(
-      tracks,
-      start: index - start,
-      repeat: repeat,
-      inClass: true,
-    );
+    await _connection.load(index, isSession: isSession);
   }
 
   bool get _shouldCheck =>
-      isSession && !silent && _preferences.get(Pref.preflight);
+      isSession && !silent && preferences.get(Pref.preflight);
 
   Future<void> checkBeforePlay() async {
     if (_shouldCheck && !_checked && !playing && !busy) {
@@ -509,7 +344,7 @@ class RidePlayer extends ChangeNotifier {
     if (active != null) return active;
     _playbackError = null;
     _playbackIssue = null;
-    final prefs = _preferences;
+    final prefs = preferences;
     final issues = <String, LibraryIssue>{};
     final task = checkTracks(
       [for (final q in queue) q.entry],
@@ -525,7 +360,7 @@ class RidePlayer extends ChangeNotifier {
           _disposed ||
           _closing ||
           prefs.get(Pref.disconnected) != disconnected ||
-          prefs.get(Pref.preflight) != _preferences.get(Pref.preflight),
+          prefs.get(Pref.preflight) != preferences.get(Pref.preflight),
     );
     _check = task;
     _notify();
@@ -560,7 +395,7 @@ class RidePlayer extends ChangeNotifier {
         !disconnected &&
         !_askedFocus &&
         requestFocus != null &&
-        _preferences.get(Pref.classFocus) &&
+        preferences.get(Pref.classFocus) &&
         queue.any((q) => !isDemo(q.entry))) {
       _askedFocus = true;
       _openingFocus = true;
@@ -573,19 +408,17 @@ class RidePlayer extends ChangeNotifier {
     if (_aborted) return;
     await _prepare();
     if (_aborted) return;
-    if (_finished || _position >= length) {
-      if (_finished) _played = Duration.zero;
-      if (kind == PlaylistKind.workout) _workoutEndedAt = null;
-      _position = Duration.zero;
+    if (_finished || position >= length) {
+      _clock.restart(finished: _finished);
       _finished = false;
       if (!demo) await music.seek(Duration.zero);
     }
     _waiting = false;
     if (demo) {
-      _base = _position;
+      _base = position;
       _startedAt = elapsed();
     } else {
-      if (_position > Duration.zero) await music.seek(_position);
+      if (position > Duration.zero) await music.seek(position);
       if (_aborted) return;
       await music.play();
     }
@@ -595,8 +428,7 @@ class RidePlayer extends ChangeNotifier {
   void _beginClock() {
     _started = true;
     _playing = true;
-    _lastTick = elapsed();
-    _sectionStarted = _lastTick;
+    _clock.start();
     if (_aborted) return;
     unawaited(_awake(true));
     _timer?.cancel();
@@ -607,13 +439,13 @@ class RidePlayer extends ChangeNotifier {
   }
 
   Future<void> _pause() async {
-    if (demo) _position = _clamp(_demoPosition);
-    if (_loaded) {
+    if (demo) _clock.position = _clamp(_demoPosition);
+    if (_connection.loaded) {
       await music.pause();
       final status = await music.position();
       if (!_disposed) {
-        _adopt(status);
-        _position = _clamp(status.position);
+        _clock.adopt(status, playing: _playing);
+        _clock.position = _clamp(status.position);
       }
     }
     _cancel();
@@ -649,13 +481,9 @@ class RidePlayer extends ChangeNotifier {
     if (locked) return;
     await _command(() async {
       final value = _clamp(time);
-      if (_loaded) await music.seek(value);
-      if (workoutEnded && kind == PlaylistKind.workout && value < length) {
-        _workoutEndedAt = null;
-        _played = Duration.zero;
-      }
-      _base = _position = value;
-      _lastTick = elapsed();
+      if (_connection.loaded) await music.seek(value);
+      _clock.seek(value);
+      _base = value;
       _startedAt = elapsed();
       _finished = _waiting = false;
     });
@@ -664,8 +492,8 @@ class RidePlayer extends ChangeNotifier {
   Future<void> _move(int target, bool play) async {
     await _stop();
     if (_disposed || _closing) return;
-    _changeTrack(target);
-    _position = _base = Duration.zero;
+    _clock.changeTrack(target);
+    _clock.position = _base = Duration.zero;
     _finished = _waiting = false;
     _notify();
     if (play && !_interrupted) await _start();
@@ -686,18 +514,15 @@ class RidePlayer extends ChangeNotifier {
       _interrupted = false;
       _startingWorkout = true;
       _notify();
-      final fade = Duration(seconds: _preferences.get(Pref.fade));
+      final fade = Duration(seconds: preferences.get(Pref.fade));
       final span = fade < length - position ? fade : length - position;
-      if (span > Duration.zero && _queued.isNotEmpty && _playable(target)) {
-        _queuePolicy = _preferences;
-        final run = _run(target, _runEnd(target));
-        if (await (music as QueueAudio).transitionToWorkout(run, span)) {
+      if (span > Duration.zero && _plan.hasRun && _plan.playable(target)) {
+        if (await _plan.transition(target, span)) {
           // MusicKit has already started the workout. Don't reload or play
           // again, which would cut the transition and restart the first song.
-          _rememberRun(target, run);
-          _changeTrack(target);
-          _position = _base = Duration.zero;
-          _sectionStarted = _lastTick = elapsed();
+          _clock.changeTrack(target);
+          _clock.position = _base = Duration.zero;
+          _clock.start();
           return;
         }
       } else if (span > Duration.zero && canFade) {
@@ -713,60 +538,19 @@ class RidePlayer extends ChangeNotifier {
     });
   }
 
-  /// MusicKit may have crossed multiple tracks while Flutter was suspended.
-  /// Rejoin by queue occurrence, including consecutive plays of the same song.
-  void _adopt(PositionSample status) {
-    if (_queued.isEmpty) return;
-    final next = _queued[status.occurrence];
-    if (next == null) throw const LibraryIssue('changed');
-    final now = elapsed();
-    final last = _lastTick ?? now;
-    final gap = now - last;
-    if (next == index &&
-        !status.ended &&
-        status.playing &&
-        gap < const Duration(seconds: 2)) {
-      return;
-    }
-
-    // Reconstruct just the active section across a background gap. Cap
-    // progress at elapsed time so a remote skip cannot add an unplayed song,
-    // or a lock-screen pause add idle minutes.
-    final target = queue[next].kind;
-    var progress = Duration.zero;
-    if (_playing || status.playing) {
-      if (_sectionStarted != null) _played += last - _sectionStarted!;
-      for (var i = index; i <= next; i++) {
-        if (queue[i].kind != target) continue;
-        final end = i == next ? status.position : queue[i].entry.song.duration;
-        final start = i == index ? position : Duration.zero;
-        if (end > start) progress += end - start;
-      }
-      if (next < index && target == kind && boundary == Boundary.repeat) {
-        progress = sectionRemaining + status.position;
-      }
-      if (progress > gap) progress = gap;
-    }
-    _changeTrack(next, nativeProgress: progress);
-    _played += progress;
-    _sectionStarted = _playing ? now : null;
-    _waiting = _finished = false;
-  }
-
-  Duration? _lastTick;
   bool _hidden = false;
 
   void enterBackground() {
     _hidden = true;
     // Ignore a pending platform read if iOS suspends Dart mid-request.
-    if (_queued.isNotEmpty && _polling) _epoch++;
-    if (!_openingFocus && !_preferences.get(Pref.background)) interrupt();
+    if (_plan.hasRun && _polling) _epoch++;
+    if (!_openingFocus && !preferences.get(Pref.background)) interrupt();
   }
 
   Future<void> sample({bool resume = false}) async {
     if (resume) _hidden = false;
-    if (_hidden && _queued.isNotEmpty) return;
-    final rejoin = resume && _loaded && _queued.isNotEmpty;
+    if (_connection.stopPending || (_hidden && _plan.hasRun)) return;
+    final rejoin = resume && _connection.loaded && _plan.hasRun;
     if ((busy && !_fading) || _polling || (!_playing && !rejoin) || _disposed) {
       return;
     }
@@ -786,11 +570,11 @@ class RidePlayer extends ChangeNotifier {
         status = await music.position();
       }
       if (_disposed || epoch != _epoch) return;
-      final previous = _position;
+      final previous = position;
       final oldIndex = index;
-      _adopt(status);
-      _lastTick = elapsed();
-      _position = _clamp(status.position);
+      _clock.adopt(status, playing: _playing);
+      _clock.tick();
+      _clock.position = _clamp(status.position);
       if (rejoin && !_playing && status.playing && !status.ended) {
         _interrupted = false;
         _playbackError = null;
@@ -801,7 +585,7 @@ class RidePlayer extends ChangeNotifier {
       // A manual start owns the transition. Keep showing the live clock,
       // even if the outgoing track ends before the fade completes.
       if (_fading) {
-        if (previous != _position) _notify();
+        if (previous != position) _notify();
         return;
       }
       if (status.ended) {
@@ -811,7 +595,7 @@ class RidePlayer extends ChangeNotifier {
             (next == null || queue[next].kind != PlaylistKind.workout)) {
           // Freeze at the actual end even if the instructor waits before
           // pressing Continue or the workout is the last section.
-          _workoutEndedAt ??= wallClock();
+          _clock.finishWorkout();
         }
         await _command(() async {
           if ((action == Boundary.advance || action == Boundary.repeat) &&
@@ -819,7 +603,7 @@ class RidePlayer extends ChangeNotifier {
             await _move(next, true);
           } else {
             await _stop();
-            _position = length;
+            _clock.position = length;
             _waiting = action == Boundary.hold;
             _finished = !_waiting;
           }
@@ -829,12 +613,13 @@ class RidePlayer extends ChangeNotifier {
         _cancel();
         _playbackError = 'Playback paused. Tap Play to resume.';
       }
-      if (!status.playing || previous != _position || oldIndex != index) {
+      if (!status.playing || previous != position || oldIndex != index) {
         _notify();
       }
     } catch (failure) {
       if (!_disposed && !_fading && epoch == _epoch) {
         await _command(_stop);
+        if (_connection.stopPending) return;
         _playbackError = failure is LibraryIssue
             ? failure.message
             : 'Lost the playback clock. Check the connection and try again.';
@@ -856,8 +641,7 @@ class RidePlayer extends ChangeNotifier {
       return true;
     } catch (_) {
       _closing = false;
-      _playbackError =
-          'Could not confirm playback stopped. Check your music and try End class again.';
+      _playbackError = PlaybackConnection.stopWarning;
       _notify();
       return false;
     }

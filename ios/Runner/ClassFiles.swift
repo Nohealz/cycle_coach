@@ -68,13 +68,8 @@ final class ClassFiles: NSObject, UIDocumentPickerDelegate {
     result = reply
     switch call.method {
     case "pick":
-      let picker: UIDocumentPickerViewController
-      if #available(iOS 14.0, *) {
-        let type = UTType(exportedAs: Self.typeID, conformingTo: .data)
-        picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
-      } else {
-        picker = UIDocumentPickerViewController(documentTypes: [Self.typeID], in: .import)
-      }
+      let type = UTType(exportedAs: Self.typeID, conformingTo: .data)
+      let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
       picker.delegate = self
       presenter.present(picker, animated: true)
     case "save", "share":
@@ -107,12 +102,7 @@ final class ClassFiles: NSObject, UIDocumentPickerDelegate {
           }
           presenter.present(sheet, animated: true)
         } else {
-          let picker: UIDocumentPickerViewController
-          if #available(iOS 14.0, *) {
-            picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
-          } else {
-            picker = UIDocumentPickerViewController(url: url, in: .exportToService)
-          }
+          let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
           picker.delegate = self
           presenter.present(picker, animated: true)
         }

@@ -66,6 +66,10 @@ flutter run -d chrome
 
 The widget tests use mock preferences, simulated music and the Flutter SDK fonts. Set FLUTTER_ROOT to the SDK directory if your runner does not set it. Run the [iPhone release checklist](docs/testflight.md) for verification and signing.
 
+### Android builds
+
+Debug builds use the normal development key. Release builds are unsigned unless the ignored local file `android/key.properties` provides `storeFile` (absolute or relative to `android/app`), `storePassword`, `keyAlias` and `keyPassword`. Keep the keystore and passwords outside version control.
+
 ## Data and recovery
 
 Saved classes are local to the device or browser profile. There is no account sync. In **Classes**, tap the backup icon, copy the JSON and save it in a private text file. Paste that text in the same screen to restore independent copies. Audio and developer credentials are excluded. IDs from other devices or providers can require **Replace track**.

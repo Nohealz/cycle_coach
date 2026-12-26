@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cycle_coach/app.dart';
 import 'package:cycle_coach/features/backup/activity.dart';
 import 'package:cycle_coach/features/backup/class_files.dart';
@@ -76,6 +77,33 @@ void main() {
       listen: false,
     );
   }
+
+  testWidgets('a completed song check returns after import review', (t) async {
+    await start(t);
+    await tap(t, 'Create Class');
+    await tap(t, 'Add Song');
+    await tap(t, 'Connect');
+    await tap(t, 'Track A');
+    music.availabilityDelay = Completer<void>();
+    await t.tap(find.text('Add (1)'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 420));
+    await t.pump();
+    expect(find.text('Checking song'), findsOneWidget);
+    files.queue.add(exportPlans([ride('2')]));
+    files.onFile!();
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.text('Review import'), findsOneWidget);
+    music.availabilityDelay!.complete();
+    await t.pump();
+    expect(find.text('Review import'), findsOneWidget);
+    await tap(t, 'Cancel');
+    expect(find.text('Checking song'), findsNothing);
+    expect(find.text('1. Track A'), findsOneWidget);
+    expect(music.checked, ['A']);
+  });
 
   testWidgets(
     'open at launch asks first, permits selection, never overwrites',

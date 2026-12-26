@@ -185,7 +185,12 @@ class _ReviewState extends ConsumerState<_Review> {
                           for (final e in r.sections[kind]!)
                             ListTile(
                               title: Text(e.displayTitle),
-                              subtitle: Text(e.displaySubtitle),
+                              subtitle: Text(
+                                [
+                                  e.displaySubtitle,
+                                  if (e.rating case final rating?) rating,
+                                ].join(' · '),
+                              ),
                               trailing: isDemo(e)
                                   ? const Icon(
                                       Icons.volume_off,

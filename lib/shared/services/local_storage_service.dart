@@ -7,6 +7,7 @@ import 'package:cycle_coach/shared/models/cue_card.dart';
 
 /// One versioned snapshot. Leave the v1 preferences intact for recovery.
 class LocalStorageService {
+  final _encoder = LibraryEncoder();
   static const key = 'cycle_coach_library_v2';
   Future<List<Ride>> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -44,8 +45,7 @@ class LocalStorageService {
 
   Future<void> save(List<Ride> rides) async {
     final prefs = await SharedPreferences.getInstance();
-    final snapshot = encodeLibrary(rides);
-    decodeLibrary(snapshot);
+    final snapshot = _encoder.encode(rides);
     try {
       if (!await prefs.setString(key, snapshot)) {
         throw StateError('Write rejected');

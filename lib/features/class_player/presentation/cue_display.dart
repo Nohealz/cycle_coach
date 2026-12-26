@@ -32,12 +32,12 @@ class CueDisplay extends StatelessWidget {
     final animate = motion && prefs.get(Pref.animate);
     final cue = p.cues;
     final now = cue.current;
+    final currentIndex = p.index;
     final next = cue.next;
     final accent = sectionColor(p.kind, prefs);
     final countUp = prefs.get(Pref.countUp);
     final canPulse = motion && prefs.get(Pref.pulse) && p.playing;
-    final pulsing =
-        canPulse && cue.remaining <= Duration(seconds: prefs.get(Pref.pulseAt));
+    final pulsing = canPulse && cue.warnsWithin(prefs.get(Pref.pulseAt));
     final hasNow = !p.waiting && now != null && now.title.trim().isNotEmpty;
     final inline = foldCurrent && !p.finished && !p.waiting && next == null;
     final upcoming = preview;
@@ -107,6 +107,12 @@ class CueDisplay extends StatelessWidget {
         _CueRow(
           key: ValueKey<(int, String?)>((p.index, p.finished ? null : now?.id)),
           title: p.finished ? 'Class complete' : now?.title ?? '',
+          onTap: now != null && actions.edit != null
+              ? () => actions.edit?.call(currentIndex, now)
+              : null,
+          menu: now == null
+              ? null
+              : actions.cueMenu(context, currentIndex, now),
           song: inline
               ? _SongLine(
                   entry: p.entry,
@@ -129,9 +135,7 @@ class CueDisplay extends StatelessWidget {
           scale: prefs.get(Pref.cueSize),
           motion: animate,
           pulse: pulsing,
-          warning:
-              pulsing ||
-              cue.remaining <= Duration(seconds: prefs.get(Pref.warning)),
+          warning: pulsing || cue.warnsWithin(prefs.get(Pref.warning)),
           elapsed: countUp,
           time: countUp
               ? durationToMMSS(p.position - (now?.offset ?? Duration.zero))
@@ -248,6 +252,7 @@ class _CueRow extends StatelessWidget {
     this.offset,
     this.section,
     this.onTap,
+    this.menu,
     this.expanded,
     this.elapsed = false,
     this.complete = false,
@@ -259,6 +264,7 @@ class _CueRow extends StatelessWidget {
   final _SongLine? song;
   final Duration? offset;
   final VoidCallback? onTap;
+  final Widget? menu;
   final bool? expanded;
   final Color accent;
   final double scale;
@@ -312,6 +318,7 @@ class _CueRow extends StatelessWidget {
                     child: Row(
                       children: [
                         Expanded(child: instruction),
+                        if (menu != null) menu!,
                         _TimerSlot(
                           time: time,
                           width: (box.maxWidth * .38).clamp(23.0, 166.0),

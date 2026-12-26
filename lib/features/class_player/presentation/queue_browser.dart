@@ -25,6 +25,19 @@ class TrackActions {
   final ValueChanged<int>? theme;
   final EditCue? edit, remove;
 
+  Widget? cueMenu(BuildContext context, int index, CueCard cue) => edit == null
+      ? null
+      : PopupMenuButton<String>(
+          popUpAnimationStyle: AppMotion.menu(context),
+          tooltip: 'Cue options',
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'edit', child: Text('Edit cue')),
+            PopupMenuItem(value: 'remove', child: Text('Delete cue')),
+          ],
+          onSelected: (s) =>
+              s == 'edit' ? edit?.call(index, cue) : remove?.call(index, cue),
+        );
+
   // This object belongs to one build of the timeline. Measure the visible
   // disclosure at tap time, even if its opening animation is still running.
   ({int index, BuildContext body})? _open;
@@ -507,19 +520,7 @@ class TimelineTrack extends StatelessWidget {
     ),
     title: Text(cue.title),
     onTap: actions.edit == null ? null : () => actions.edit!(index, cue),
-    trailing: actions.edit == null
-        ? null
-        : PopupMenuButton<String>(
-            popUpAnimationStyle: AppMotion.menu(context),
-            tooltip: 'Cue options',
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'edit', child: Text('Edit cue')),
-              PopupMenuItem(value: 'remove', child: Text('Delete cue')),
-            ],
-            onSelected: (s) => s == 'edit'
-                ? actions.edit?.call(index, cue)
-                : actions.remove?.call(index, cue),
-          ),
+    trailing: actions.cueMenu(context, index, cue),
   );
 }
 

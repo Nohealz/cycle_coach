@@ -10,6 +10,7 @@ import 'package:cycle_coach/shared/services/local_storage_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'fixtures.dart';
 
 class _Library extends FakeMusic {
@@ -74,7 +75,9 @@ void main() {
     expect(apple.trackId(original), '1');
     expect(apple.trackId(other), isNull);
     expect(spotify.trackId(original), isNull);
-    expect(spotify.trackId(other), 'two');
+    // Old song payloads still round trip, with no dormant playback connector.
+    expect(Entry.fromJson(other.toJson()).song.spotifyId, 'two');
+    expect(spotify.trackId(other), isNull);
     expect(
       spotify.trackId(Entry(other.song.copyWith(spotifyId: null))),
       isNull,
@@ -120,6 +123,53 @@ void main() {
     },
   );
 
+  test(
+    'portable ratings survive edits without transferring device IDs',
+    () async {
+      final clean = track(
+        'A',
+      ).withLibrarySongId('private-clean', rating: 'Clean');
+      final explicit = track(
+        'A',
+      ).withLibrarySongId('local-explicit', rating: 'Explicit');
+      final raw = exportPlans([_plan(clean)]);
+      expect(raw, isNot(contains('private-clean')));
+      final plans = readPlans(raw);
+      final restored = plans.single
+          .duplicate('Restored')
+          .entries
+          .first
+          .withTheme('Climb')
+          .withCues([]);
+      expect(Entry.fromJson(restored.toJson()).rating, 'Clean');
+      expect(restored.recording, isNull);
+      for (final wrong in [explicit, track('A')]) {
+        final result = await matchPlans(plans, _Library([wrong]));
+        expect(
+          result.single.entries.every((e) => e.librarySongId == null),
+          isTrue,
+        );
+        expect(result.single.entries.first.rating, 'Clean');
+      }
+      final local = clean.withLibrarySongId('local-clean', rating: 'Clean');
+      final result = await matchPlans(plans, _Library([explicit, local]));
+      expect(result.single.entries.first.librarySongId, 'local-clean');
+      expect(result.single.entries.first.rating, 'Clean');
+    },
+  );
+
+  test('a backup cannot hide an instruction under another cue', () {
+    final entry = track(
+      'A',
+    ).withCues([cue, cue.copyWith(id: 'two', title: 'Sit')]);
+    expect(() => readPlans(exportPlans([_plan(entry)])), throwsFormatException);
+    // Preserve previously saved local data so it can be repaired in Edit.
+    expect(
+      decodeLibrary(encodeLibrary([_plan(entry)])).single.entries.first.cues,
+      hasLength(2),
+    );
+  });
+
   test('rejects damaged, unsupported and oversized input', () {
     final good = encodeLibrary([ride('1')]);
     for (final data in [
@@ -142,6 +192,7 @@ void main() {
       final library = _Library([local]);
       final result = (await matchPlans(input, library)).single;
       expect(library.searches, 1);
+      expect(library.checked, hasLength(1));
       expect(result.entries.map((e) => e.song.id).toSet(), hasLength(2));
       for (final e in result.entries) {
         expect(e.song.appleMusicId, 'mine');
@@ -169,6 +220,26 @@ void main() {
         final result = (await matchPlans(input, library)).single;
         expect(result.entries.first.song.appleMusicId, isNull);
       }
+    },
+  );
+
+  test(
+    'checks share results only within a run and for identical recordings',
+    () async {
+      final original = track('A').withLibrarySongId('one', rating: 'Clean');
+      final another = original.duplicate().withTheme('Climb');
+      final otherCopy = original.duplicate().withLibrarySongId(
+        'two',
+        rating: 'Explicit',
+      );
+      final music = FakeMusic()..failLoad = true;
+      final entries = [original, another, otherCopy];
+      final failures = await checkTracks(entries, music);
+      expect(failures.keys, entries.map((e) => e.song.id));
+      expect(music.checked, hasLength(2));
+      music.failLoad = false;
+      expect(await checkTracks(entries, music), isEmpty);
+      expect(music.checked, hasLength(4));
     },
   );
 
@@ -217,7 +288,6 @@ void main() {
       final repo = container.read(classesProvider.notifier);
       final gate = container.read(activityProvider.notifier);
       final history = container.read(recoveryProvider);
-      await repo.ready;
       final initial = ride('1');
       await repo.save(initial);
       expect(gate.beginSession(), isTrue);

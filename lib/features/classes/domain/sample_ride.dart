@@ -1,5 +1,5 @@
 import 'ride.dart';
-import 'package:cycle_coach/shared/music/connectors/web_upload_connector.dart';
+import 'package:cycle_coach/shared/music/demo_tracks.dart';
 import 'package:cycle_coach/shared/models/cue_card.dart';
 
 Ride sampleRide() {

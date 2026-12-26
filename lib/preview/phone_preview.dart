@@ -194,18 +194,20 @@ class _PhonePreviewState extends State<PhonePreview> {
         const SizedBox(height: 25),
         const Divider(),
         const SizedBox(height: 14),
-        Row(
-          children: [
-            const Icon(Icons.volume_off_outlined, size: 20, color: aqua),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                'Silent library',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        MergeSemantics(
+          child: Row(
+            children: [
+              const Icon(Icons.volume_off_outlined, size: 20, color: aqua),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Silent library',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                ),
               ),
-            ),
-            Switch(value: library.access, onChanged: (_) => toggleAccess()),
-          ],
+              Switch(value: library.access, onChanged: (_) => toggleAccess()),
+            ],
+          ),
         ),
         const SizedBox(height: 6),
         Text(
@@ -313,7 +315,12 @@ class _PhonePreviewState extends State<PhonePreview> {
                                         data: Theme.of(context).copyWith(
                                           platform: TargetPlatform.iOS,
                                         ),
-                                        child: widget.child,
+                                        // Keep route barriers within the phone.
+                                        child: Semantics(
+                                          container: true,
+                                          explicitChildNodes: true,
+                                          child: widget.child,
+                                        ),
                                       ),
                                     ),
                                   ),

@@ -55,6 +55,38 @@ Ride plan({int count = 2, bool pre = false}) {
 
 void main() {
   useTestFonts();
+  testWidgets('opening cue can be edited and removed from NOW before play', (
+    t,
+  ) async {
+    final base = plan(count: 1);
+    final first = base.entries.first.withCues([
+      cue.copyWith(offset: Duration.zero),
+    ]);
+    await launch(t, rides: [base.replaceEntry(first)]);
+    await tap(t, 'Open player');
+    await tap(t, 'Climb');
+    expect(find.text('Edit cue'), findsOneWidget);
+    await t.enterText(find.byType(TextField).first, 'Stand');
+    await tap(t, 'Save');
+    expect(
+      (await LocalStorageService().load())
+          .single
+          .entries
+          .first
+          .cues
+          .single
+          .title,
+      'Stand',
+    );
+    await t.tap(find.byTooltip('Cue options').first);
+    await t.pumpAndSettle();
+    await tap(t, 'Delete cue');
+    await tap(t, 'Delete');
+    expect(
+      (await LocalStorageService().load()).single.entries.first.cues,
+      isEmpty,
+    );
+  });
   test(
     'legacy classes and themed duplicates round trip without changing library metadata',
     () {

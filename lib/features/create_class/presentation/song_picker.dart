@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
-import 'package:cycle_coach/shared/music/connectors/web_upload_connector.dart';
+import 'package:cycle_coach/shared/music/demo_tracks.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
@@ -177,7 +177,7 @@ class _PickerState extends ConsumerState<SongPicker>
           if (offset == 0 && playlist == null && term.isEmpty) {
             playlists = page.playlists;
           }
-          tracks = [...tracks, ...page.tracks];
+          tracks.addAll(page.tracks);
           nextOffset = page.nextOffset;
         });
       } while (all && nextOffset != null);
@@ -391,155 +391,165 @@ class _PickerState extends ConsumerState<SongPicker>
         nextOffset == null &&
         tracks.isNotEmpty &&
         tracks.every((e) => selected.containsKey(keyOf(e)));
-    return ListView(
-      controller: scroll,
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-      children: [
-        if (demo) ...[
-          const Text(
-            'Silent tracks for practicing cues and timing.',
-            style: TextStyle(color: muted),
+    final header = <Widget>[
+      if (demo) ...[
+        const Text(
+          'Silent tracks for practicing cues and timing.',
+          style: TextStyle(color: muted),
+        ),
+        const SizedBox(height: 12),
+        for (final e in demoTracksList) song(e),
+      ] else ...[
+        Row(
+          children: [
+            const Icon(Icons.check_circle, color: aqua, size: 16),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                preview ? 'Test library  ·  Silent' : 'Library connected',
+                style: const TextStyle(color: aqua),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Refresh library',
+              onPressed: busy ? null : () => connect(),
+              icon: const Icon(Icons.refresh, size: 21),
+            ),
+          ],
+        ),
+        if (music.device != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: OutlinedButton.icon(
+              onPressed: picking ? null : nativePicker,
+              icon: const Icon(Icons.library_music_outlined),
+              label: const Text('Open iPhone music picker'),
+            ),
           ),
-          const SizedBox(height: 12),
-          for (final e in demoTracksList) song(e),
-        ] else ...[
+        CupertinoSearchTextField(
+          controller: search,
+          placeholder: searchPlaylist
+              ? 'Search this playlist'
+              : 'Search your library',
+          backgroundColor: panel,
+          itemColor: muted,
+          style: const TextStyle(color: Colors.white, fontSize: 16),
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
+          onChanged: searchChanged,
+          onSubmitted: (_) => load(),
+        ),
+        const SizedBox(height: 14),
+        CupertinoSlidingSegmentedControl<bool>(
+          groupValue: showLists || playlist != null,
+          thumbColor: line,
+          backgroundColor: panel,
+          children: const {false: Text('Songs'), true: Text('Playlists')},
+          onValueChanged: (v) => navigate(lists: v == true),
+        ),
+        const SizedBox(height: 10),
+        if (playlist != null) ...[
           Row(
             children: [
-              const Icon(Icons.check_circle, color: aqua, size: 16),
-              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'All playlists',
+                icon: const Icon(Icons.chevron_left),
+                onPressed: () => navigate(lists: true),
+              ),
               Expanded(
                 child: Text(
-                  preview ? 'Test library  ·  Silent' : 'Library connected',
-                  style: const TextStyle(color: aqua),
+                  playlist!.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
-              IconButton(
-                tooltip: 'Refresh library',
-                onPressed: busy ? null : () => connect(),
-                icon: const Icon(Icons.refresh, size: 21),
-              ),
+              if (!widget.single && tracks.isNotEmpty)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () {
+                          if (allSelected) {
+                            setState(() {
+                              for (final e in tracks) {
+                                selected.remove(keyOf(e));
+                              }
+                            });
+                          } else if (nextOffset == null) {
+                            setState(() {
+                              for (final e in tracks) {
+                                selected.putIfAbsent(keyOf(e), () => e);
+                              }
+                            });
+                          } else {
+                            load(append: true, all: true);
+                          }
+                        },
+                  child: Text(allSelected ? 'Deselect all' : 'Select all'),
+                ),
             ],
           ),
-          if (music.device != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: OutlinedButton.icon(
-                onPressed: picking ? null : nativePicker,
-                icon: const Icon(Icons.library_music_outlined),
-                label: const Text('Open iPhone music picker'),
-              ),
-            ),
-          CupertinoSearchTextField(
-            controller: search,
-            placeholder: searchPlaylist
-                ? 'Search this playlist'
-                : 'Search your library',
-            backgroundColor: panel,
-            itemColor: muted,
-            style: const TextStyle(color: Colors.white, fontSize: 16),
-            padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
-            onChanged: searchChanged,
-            onSubmitted: (_) => load(),
+        ],
+        if (error != null) ...[
+          Text(error!, style: const TextStyle(color: Colors.amber)),
+          TextButton(
+            onPressed: () => load(append: nextOffset != null),
+            child: const Text('Retry'),
           ),
-          const SizedBox(height: 14),
-          CupertinoSlidingSegmentedControl<bool>(
-            groupValue: showLists || playlist != null,
-            thumbColor: line,
-            backgroundColor: panel,
-            children: const {false: Text('Songs'), true: Text('Playlists')},
-            onValueChanged: (v) => navigate(lists: v == true),
-          ),
-          const SizedBox(height: 10),
-          if (playlist != null) ...[
-            Row(
-              children: [
-                IconButton(
-                  tooltip: 'All playlists',
-                  icon: const Icon(Icons.chevron_left),
-                  onPressed: () => navigate(lists: true),
-                ),
-                Expanded(
-                  child: Text(
-                    playlist!.name,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                if (!widget.single && tracks.isNotEmpty)
-                  TextButton(
-                    onPressed: busy
-                        ? null
-                        : () {
-                            if (allSelected) {
-                              setState(() {
-                                for (final e in tracks) {
-                                  selected.remove(keyOf(e));
-                                }
-                              });
-                            } else if (nextOffset == null) {
-                              setState(() {
-                                for (final e in tracks) {
-                                  selected.putIfAbsent(keyOf(e), () => e);
-                                }
-                              });
-                            } else {
-                              load(append: true, all: true);
-                            }
-                          },
-                    child: Text(allSelected ? 'Deselect all' : 'Select all'),
-                  ),
-              ],
-            ),
-          ],
-          if (error != null) ...[
-            Text(error!, style: const TextStyle(color: Colors.amber)),
-            TextButton(
-              onPressed: () => load(append: nextOffset != null),
-              child: const Text('Retry'),
-            ),
-          ],
-          if (showLists) ...[
-            for (final list in playlists)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                minTileHeight: 62,
-                leading: MusicBadge(
-                  small: true,
-                  playlist: true,
-                  seed: list.name.codeUnits.fold<int>(0, (a, b) => a + b),
-                ),
-                title: Text(list.name),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => navigate(open: list),
-              ),
-          ] else ...[
-            for (final e in tracks) song(e),
-          ],
-          if (busy)
-            const LinearProgressIndicator()
-          else if (error == null && !showLists && nextOffset != null)
-            TextButton(
-              onPressed: () => load(append: true),
-              child: const Text('Load more'),
-            )
-          else if (error == null &&
-              (showLists ? playlists.isEmpty : tracks.isEmpty))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 22),
-              child: Text(
-                showLists
-                    ? 'No saved playlists. Create one in Music, then refresh.'
-                    : search.text.trim().isNotEmpty
-                    ? (searchPlaylist
-                          ? 'No matching songs in this playlist.'
-                          : 'No matching songs in your library.')
-                    : playlist != null
-                    ? 'No playable songs in this playlist.'
-                    : 'Add songs to your library in Music, then refresh.',
-                style: const TextStyle(color: muted),
-              ),
-            ),
         ],
       ],
+    ];
+    final footer = <Widget>[
+      if (!demo) ...[
+        if (busy)
+          const LinearProgressIndicator()
+        else if (error == null && !showLists && nextOffset != null)
+          TextButton(
+            onPressed: () => load(append: true),
+            child: const Text('Load more'),
+          )
+        else if (error == null &&
+            (showLists ? playlists.isEmpty : tracks.isEmpty))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 22),
+            child: Text(
+              showLists
+                  ? 'No saved playlists. Create one in Music, then refresh.'
+                  : search.text.trim().isNotEmpty
+                  ? (searchPlaylist
+                        ? 'No matching songs in this playlist.'
+                        : 'No matching songs in your library.')
+                  : playlist != null
+                  ? 'No playable songs in this playlist.'
+                  : 'Add songs to your library in Music, then refresh.',
+              style: const TextStyle(color: muted),
+            ),
+          ),
+      ],
+    ];
+    final lists = showLists ? playlists : null;
+    final entries = tracks;
+    final count = demo ? 0 : lists?.length ?? entries.length;
+    return ListView.builder(
+      controller: scroll,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      itemCount: header.length + count + footer.length,
+      itemBuilder: (context, index) {
+        if (index < header.length) return header[index];
+        final row = index - header.length;
+        if (row >= count) return footer[row - count];
+        if (lists == null) return song(entries[row]);
+        final list = lists[row];
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          minTileHeight: 62,
+          leading: MusicBadge(
+            small: true,
+            playlist: true,
+            seed: list.name.codeUnits.fold<int>(0, (a, b) => a + b),
+          ),
+          title: Text(list.name),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => navigate(open: list),
+        );
+      },
     );
   }
 

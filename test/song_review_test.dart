@@ -138,6 +138,7 @@ Future<_Library> _open(
   WidgetTester t, {
   Size size = const Size(390, 844),
   bool edit = false,
+  String? firstRating,
 }) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = size;
@@ -156,7 +157,13 @@ Future<_Library> _open(
     album: 'SOUR',
     duration: const Duration(seconds: 178),
   );
-  final plan = ride('1').replaceEntry(Entry(song, [cue], 'Sprints'));
+  var plan = ride('1').replaceEntry(Entry(song, [cue], 'Sprints'));
+  if (firstRating != null) {
+    final first = plan.entries.first;
+    plan = plan.replaceEntry(
+      Entry(first.song, first.cues, first.theme, null, firstRating),
+    );
+  }
   await LocalStorageService().save([plan]);
   await t.pumpWidget(const ProviderScope(child: App()));
   await t.pumpAndSettle();
@@ -268,6 +275,35 @@ void main() {
           .sections[PlaylistKind.pre]!;
       expect(pre.map((e) => e.song.appleMusicId), ['first', 'last']);
       expect(lib.loaded, isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'changing an imported rating requires an explicit confirmation',
+    (t) async {
+      await _open(t, edit: true, firstRating: 'Explicit');
+      Future<void> chooseClean() async {
+        await t.tap(find.byTooltip('Track options').first);
+        await t.pumpAndSettle();
+        await tap(t, 'Replace track');
+        await tap(t, 'Open iPhone music picker');
+        await tap(t, 'Copy 1 · Clean');
+        await tap(t, 'Use this copy');
+        expect(find.text('Change recording rating?'), findsOneWidget);
+      }
+
+      await chooseClean();
+      await tap(t, 'Cancel');
+      expect(find.text('1. Track A1'), findsOneWidget);
+      expect(find.text('Test · Explicit'), findsOneWidget);
+      await chooseClean();
+      await tap(t, 'Use Clean version');
+      await tap(t, 'Save');
+      final saved = (await LocalStorageService().load()).single.entries.first;
+      expect(saved.rating, 'Clean');
+      expect(saved.librarySongId, 'clean-id');
+      expect(saved.cues.single.title, 'Climb');
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );

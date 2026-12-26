@@ -17,6 +17,13 @@ class _Native extends FakeMusic implements QueueAudio {
   bool loop = false;
   bool allowTransition = false, failRepeat = false;
   Duration? fade;
+  bool failStop = false;
+
+  @override
+  Future<void> stop() async {
+    if (failStop) throw StateError('Stop failed');
+    await super.stop();
+  }
 
   @override
   Future<void> disableRepeat() async {
@@ -126,6 +133,57 @@ void main() {
       ];
     });
     tearDown(() => player.dispose());
+
+    test('resume cannot rejoin a queue awaiting a stop retry', () async {
+      player = make(defaults);
+      await player.toggle();
+      music.failStop = true;
+      expect(await player.close(), isFalse);
+      expect(music.playing, isTrue);
+      player.enterBackground();
+      await player.sample(resume: true);
+      expect(player.playing, isFalse);
+      expect(player.error, contains('End class'));
+      music.failStop = false;
+      expect(await player.close(), isTrue);
+      expect(music.playing, isFalse);
+    });
+
+    test('single pre track counts wraps across a background gap', () async {
+      queue.removeAt(1);
+      player = make(defaults);
+      await player.toggle();
+      elapsed = const Duration(seconds: 230);
+      music.seconds = 230;
+      await player.sample();
+      player.enterBackground();
+      elapsed = const Duration(seconds: 250);
+      music.seconds = 10;
+      await player.sample(resume: true);
+      expect(player.position.inSeconds, 10);
+      expect(player.sectionElapsed.inSeconds, 250);
+      player.enterBackground();
+      elapsed += const Duration(seconds: 480);
+      await player.sample(resume: true);
+      expect(player.sectionElapsed.inSeconds, 730);
+    });
+
+    test('a manual cooldown gate records completion before resume', () async {
+      player = make(defaults.withValue(Pref.startPost, false));
+      await player.select(2, continuePlaying: true);
+      player.enterBackground();
+      elapsed = const Duration(minutes: 11);
+      music.current = 'B1';
+      music.seconds = 240;
+      music.ended = true;
+      music.playing = false;
+      await player.sample(resume: true);
+      expect(player.waiting, isTrue);
+      expect(player.sectionElapsed.inMinutes, 8);
+      expect(player.workoutEnd, DateTime(2026, 1, 1, 8, 8));
+      await player.toggle();
+      expect(player.workoutEnd, DateTime(2026, 1, 1, 8, 8));
+    });
 
     test(
       'locked phone pause does not add idle minutes to the workout',
@@ -373,7 +431,9 @@ void main() {
         );
         final start = player.toggle();
         await Future<void>.delayed(Duration.zero);
-        expect(player.openingFocus, isTrue);
+        expect(player.busy, isTrue);
+        player.enterBackground();
+        await player.sample(resume: true);
         expect(music.calls, isEmpty);
         response.complete(true);
         await start;
@@ -399,7 +459,7 @@ void main() {
         await player.toggle();
         expect(player.error, contains('Control Center'));
         expect(music.calls, isEmpty);
-        expect(player.openingFocus, false);
+        expect(player.busy, isFalse);
         await player.toggle();
         expect(count, 1);
         expect(player.playing, true);

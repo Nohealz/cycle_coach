@@ -67,6 +67,7 @@ class LiveTimeline extends StatelessWidget {
   List<CueCard> _upcoming(int index) {
     final cues = p.queue[index].entry.cues;
     if (cues.isEmpty) return const [];
+    if (!p.hasStarted && section != null) return cues;
     if (index == p.index) {
       if (cues.last.offset <= p.position) return const [];
       // Keep an anchored preview steady while reading ahead. The last cue

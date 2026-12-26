@@ -41,6 +41,9 @@ If you need a compile check outside the publishing workflow, `bash tool/ios_beta
 - [ ] Start a downloaded track and check the first cue. Repeat with a cloud item online. Try the cloud item offline and confirm a playback failure explains how to recover without advancing cues in silence.
 - [ ] Route audio to the studio speaker. Check current cue timing after seek, the 10-second warning, 5-second pulse, manual start, optional automatic section changes, replay and the final stop. Watch for delayed starts, especially on cloud tracks.
 - [ ] Interrupt with a call, change output, background the app and disconnect the network. Check that playback and the cue clock stay together, and that resume is deliberate.
+- [ ] Lock the phone through two pre-workout loops. Check the elapsed time after unlocking. Repeat with manual cooldown, wait a minute after the last workout song, then confirm **Workout ended** shows the actual finish.
+- [ ] Restore a clean track with only an explicit copy available. Check that it stays unlinked, then cancel and confirm the rating change separately in **Replace track**.
+- [ ] Edit the opening 00:00 cue before playback. Open an incoming class file while **Checking song** is visible. Dismiss the import and verify the selected song appears just once.
 - [ ] Teach one uninterrupted class at the intended screen brightness. Check wake behavior, battery, text size and visibility. Record the phone model, iOS and build number, track source and any timing errors.
 
 Refer to the [Flutter iOS release guide](https://docs.flutter.dev/deployment/ios) and [Codemagic Flutter build guide](https://docs.codemagic.io/yaml-quick-start/building-a-flutter-app/).

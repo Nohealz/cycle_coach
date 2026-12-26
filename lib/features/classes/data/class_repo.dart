@@ -27,7 +27,6 @@ class ClassRepo extends StateNotifier<AsyncValue<List<Ride>>> {
     if (mounted) state = result;
   }
 
-  Future<void> get ready => _pending;
   Future<void> _write(
     List<Ride> Function(List<Ride>) change, {
     bool remember = true,
@@ -74,13 +73,12 @@ class ClassRepo extends StateNotifier<AsyncValue<List<Ride>>> {
   });
   Future<void> delete(String id) =>
       _write((old) => old.where((r) => r.id != id).toList());
-  Future<void> importCopies(List<Ride> rides) => _write(
-    (old) => [
+  Future<void> importCopies(List<Ride> rides) => _write((old) {
+    final names = old.map((ride) => ride.name).toSet();
+    return [
       for (final r in rides)
-        r.duplicate(
-          old.any((e) => e.name == r.name) ? '${r.name} (restored)' : r.name,
-        ),
+        r.duplicate(names.contains(r.name) ? '${r.name} (restored)' : r.name),
       ...old,
-    ],
-  );
+    ];
+  });
 }

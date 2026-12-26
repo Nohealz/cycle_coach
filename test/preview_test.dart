@@ -3,7 +3,7 @@ import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
 import 'package:cycle_coach/preview/preview_library.dart';
 import 'package:cycle_coach/shared/data/song_repository.dart';
-import 'package:cycle_coach/shared/music/connectors/web_upload_connector.dart';
+import 'package:cycle_coach/shared/music/demo_tracks.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'fixtures.dart';
@@ -143,7 +143,7 @@ void main() {
       time += const Duration(seconds: 8);
       await player.sample();
       expect(player.position.inSeconds, 35);
-      expect(player.cues.warning, isTrue);
+      expect(player.cues.warnsWithin(10), isTrue);
       await player.seek(const Duration(seconds: 146));
       time += const Duration(seconds: 1);
       await player.sample();
@@ -154,7 +154,7 @@ void main() {
       time += const Duration(seconds: 2);
       await player.sample();
       expect(player.position.inSeconds, 44);
-      expect(player.cues.warning, isTrue);
+      expect(player.cues.warnsWithin(10), isTrue);
       time += const Duration(milliseconds: 125);
       await player.toggle();
       expect(player.position.inMilliseconds, 45500);
