@@ -97,6 +97,102 @@ void main() {
       }
       return http.Response(jsonEncode(data), status);
     }),
+  ).then((result) => result.requiredUpdate);
+
+  Matcher failsWith(String text) => throwsA(
+    isA<UpdateCheckFailure>().having(
+      (e) => e.message,
+      'detail',
+      contains(text),
+    ),
+  );
+
+  test(
+    'a direct TestFlight result needs no receipt or App Store country',
+    () async {
+      messenger.setMockMethodCallHandler(
+        _channel,
+        (_) async => {'channel': 'testflight', 'os': '26.2.0'},
+      );
+      final result = await check(feed);
+      expect(result?.label, '0.4.10 (42)');
+      expect(result?.destination, 'TestFlight');
+    },
+  );
+
+  test(
+    'a failed installation lookup is distinct from an unreachable feed',
+    () async {
+      for (final (issue, detail) in [
+        ('unavailable', 'installation record'),
+        ('unverified', 'StoreKit'),
+        ('storefront', 'App Store country'),
+        ('unsupported', 'did not identify'),
+      ]) {
+        messenger.setMockMethodCallHandler(
+          _channel,
+          (_) async => {'issue': issue},
+        );
+        var contactedServer = false;
+        await expectLater(
+          LaunchUpdate.check(
+            client: MockClient((_) async {
+              contactedServer = true;
+              return http.Response('', 500);
+            }),
+          ),
+          failsWith(detail),
+        );
+        expect(contactedServer, isFalse);
+      }
+      messenger.setMockMethodCallHandler(_channel, (_) async => null);
+      await expectLater(
+        check(feed),
+        failsWith('how Cycle Coach was installed'),
+      );
+    },
+  );
+
+  test(
+    'distinguish network, status, freshness, and invalid feed errors',
+    () async {
+      await expectLater(
+        LaunchUpdate.check(
+          client: MockClient(
+            (_) async => throw http.ClientException('private details'),
+          ),
+        ),
+        failsWith('Network error while contacting the TestFlight update feed'),
+      );
+      await expectLater(check({}, status: 503), failsWith('HTTP 503'));
+      await expectLater(
+        check({...feed, 'validUntil': stamp(-1)}),
+        failsWith('expired'),
+      );
+      await expectLater(
+        check({'schema': 9}),
+        failsWith('validating the TestFlight'),
+      );
+    },
+  );
+
+  test(
+    'a current beta reports the checked version and build without a gate',
+    () async {
+      final report = await LaunchUpdate.check(
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              ...feed,
+              'testflight': {...beta, 'latest': '0.4.9', 'build': 40},
+            }),
+            200,
+          ),
+        ),
+      );
+      expect(report.requiredUpdate, isNull);
+      expect(report.summary, contains('TestFlight lists 0.4.9 (40)'));
+    },
   );
 
   test('every newer compatible version or TestFlight rebuild is mandatory', () {
@@ -130,7 +226,7 @@ void main() {
           'testflight': {...beta, 'expiresAt': 'bad'},
         },
       ]) {
-        await expectLater(check(invalid), throwsFormatException);
+        await expectLater(check(invalid), throwsA(isA<UpdateCheckFailure>()));
       }
       expect(
         await check({
@@ -149,7 +245,10 @@ void main() {
       expect((await check(feed))?.build, 42);
       expect((await check({}, status: 503))?.build, 42);
       expect(await check({...feed, 'testflight': null}), isNull);
-      await expectLater(check({}, status: 503), throwsFormatException);
+      await expectLater(
+        check({}, status: 503),
+        throwsA(isA<UpdateCheckFailure>()),
+      );
     },
   );
   test(
@@ -157,13 +256,19 @@ void main() {
     () async {
       await check(feed);
       store = 'appStore';
-      await expectLater(check({}, status: 503), throwsFormatException);
+      await expectLater(
+        check({}, status: 503),
+        throwsA(isA<UpdateCheckFailure>()),
+      );
       store = 'testflight';
       final prefs = await SharedPreferences.getInstance();
       const key = 'cycle_coach_required_update';
       final old = jsonDecode(prefs.getString(key)!) as Map;
       await prefs.setString(key, jsonEncode({...old, 'until': stamp(-1)}));
-      await expectLater(check({}, status: 503), throwsFormatException);
+      await expectLater(
+        check({}, status: 503),
+        throwsA(isA<UpdateCheckFailure>()),
+      );
     },
   );
   test(
@@ -182,10 +287,13 @@ void main() {
           },
         ],
       };
-      await expectLater(check(listing({'trackId': 1})), throwsFormatException);
+      await expectLater(
+        check(listing({'trackId': 1})),
+        throwsA(isA<UpdateCheckFailure>()),
+      );
       await expectLater(
         check(listing({'bundleId': 'other'})),
-        throwsFormatException,
+        throwsA(isA<UpdateCheckFailure>()),
       );
       expect(await check(listing({'minimumOsVersion': '19.0'})), isNull);
       expect(await check({'resultCount': 0, 'results': []}), isNull);
@@ -193,7 +301,7 @@ void main() {
       expect(update?.destination, 'App Store');
       expect(update?.label, '1.0');
       store = 'unknown';
-      await expectLater(check(feed), throwsFormatException);
+      await expectLater(check(feed), throwsA(isA<UpdateCheckFailure>()));
     },
   );
 
@@ -223,7 +331,8 @@ void main() {
           );
         }),
       );
-      expect(result, isNull);
+      expect(result.requiredUpdate, isNull);
+      expect(result.summary, contains('App Store lists 0.4.9'));
     },
   );
 
@@ -240,7 +349,13 @@ void main() {
       ProviderScope(
         overrides: [
           updateChecksEnabled.overrideWithValue(true),
-          launchUpdateProvider.overrideWith((_) => lookup()),
+          launchUpdateProvider.overrideWith(
+            (_) async => UpdateCheckResult(
+              testFlight: true,
+              listedVersion: '0.4.9 (40)',
+              requiredUpdate: await lookup(),
+            ),
+          ),
           musicProvider.overrideWithValue(FakeMusic()),
         ],
         child: const App(),
@@ -355,6 +470,38 @@ void main() {
       expect(find.text('Update required'), findsOneWidget);
     },
   );
+  testWidgets('an immediate error still shows a visible retry and recovers', (
+    t,
+  ) async {
+    var count = 0;
+    await launchWith(t, () async {
+      if (++count < 3) {
+        throw const UpdateCheckFailure(
+          'StoreKit could not verify this installation.',
+        );
+      }
+      return null;
+    });
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    await tap(t, 'About Cycle Coach');
+    final button = find.text('Check for updates');
+    await t.ensureVisible(button);
+    await t.pumpAndSettle();
+    expect(find.textContaining('StoreKit could not verify'), findsOneWidget);
+    await t.tap(button);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 120));
+    expect(find.text('Checking…'), findsOneWidget);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(count, 2);
+    expect(find.textContaining('Tap to retry.'), findsOneWidget);
+    await tap(t, 'Check for updates');
+    expect(count, 3);
+    expect(find.textContaining('TestFlight lists 0.4.9 (40)'), findsOneWidget);
+  });
+
   testWidgets(
     'an offline startup has a deadline and settings allow a manual retry',
     (t) async {
@@ -362,7 +509,9 @@ void main() {
       var count = 0;
       await launchWith(t, () async {
         if (++count > 1) return _required;
-        return LaunchUpdate.check(client: MockClient((_) => response.future));
+        return (await LaunchUpdate.check(
+          client: MockClient((_) => response.future),
+        )).requiredUpdate;
       });
       await t.pump(const Duration(seconds: 6));
       await t.pumpAndSettle();
@@ -371,6 +520,10 @@ void main() {
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await tap(t, 'About Cycle Coach');
+      expect(
+        find.textContaining('Timed out while contacting the TestFlight'),
+        findsOneWidget,
+      );
       await tap(t, 'Check for updates');
       expect(find.text('Update required'), findsOneWidget);
       expect(count, 2);

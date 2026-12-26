@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'class_focus_settings.dart';
@@ -36,6 +38,20 @@ class _SettingsState extends ConsumerState<SettingsScreen>
   String? issue;
   bool working = false;
   int request = 0;
+  Timer? _retryIndicator;
+
+  void _retryUpdate() {
+    if (_retryIndicator != null) return;
+    // Give even an immediate failure visible feedback. Never delay the check
+    // or the update gate, which can close Settings before the timer fires.
+    setState(() {
+      _retryIndicator = Timer(const Duration(milliseconds: 500), () {
+        setState(() => _retryIndicator = null);
+      });
+    });
+    ref.invalidate(launchUpdateProvider);
+  }
+
   PreferenceStore get store => ref.read(preferencesProvider.notifier);
   Preferences get prefs => ref.read(preferencesProvider);
   MusicConnector get music => ref.read(musicProvider);
@@ -49,6 +65,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
 
   @override
   void dispose() {
+    _retryIndicator?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -598,21 +615,34 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                   Consumer(
                     builder: (context, ref, _) {
                       final status = ref.watch(launchUpdateProvider);
+                      final checking =
+                          status.isLoading || _retryIndicator != null;
+                      final message = switch (status.error) {
+                        UpdateCheckFailure failure => failure.message,
+                        _ => 'Update check failed.',
+                      };
                       return ListTile(
-                        leading: const Icon(Icons.system_update_rounded),
+                        leading: checking
+                            ? const SizedBox.square(
+                                dimension: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.system_update_rounded),
                         title: const Text('Check for updates'),
-                        subtitle: Text(
-                          status.isLoading
-                              ? 'Checking…'
-                              : status.hasError
-                              ? 'Could not verify updates. Tap to retry.'
-                              : status.value != null
-                              ? 'Update required after this class.'
-                              : 'No newer compatible version found.',
+                        subtitle: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            checking
+                                ? 'Checking\u2026'
+                                : status.hasError
+                                ? '$message Tap to retry.'
+                                : status.value?.summary ??
+                                      'Tap to check for updates.',
+                          ),
                         ),
-                        onTap: status.isLoading
-                            ? null
-                            : () => ref.invalidate(launchUpdateProvider),
+                        onTap: checking ? null : _retryUpdate,
                       );
                     },
                   ),

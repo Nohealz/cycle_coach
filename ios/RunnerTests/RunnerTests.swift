@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(MarketplaceKit)
+import enum MarketplaceKit.AppDistributor
+#endif
 @testable import Runner
 
 final class LibraryRecordingTests: XCTestCase {
@@ -89,3 +92,14 @@ final class LibraryRecordingTests: XCTestCase {
     }
   }
 }
+
+#if canImport(MarketplaceKit)
+@available(iOS 17.4, *)
+final class UpdateDistributionTests: XCTestCase {
+  func testOnlyTestFlightInstallsUseTheBetaFeed() {
+    XCTAssertEqual(UpdateDistribution.from(.testFlight), .testFlight)
+    XCTAssertEqual(UpdateDistribution.from(.appStore), .appStore)
+    XCTAssertEqual(UpdateDistribution.from(.other), .unsupported)
+  }
+}
+#endif

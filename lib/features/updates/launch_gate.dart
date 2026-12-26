@@ -63,7 +63,8 @@ class _LaunchGateState extends ConsumerState<LaunchGate>
     final result = ref.watch(launchUpdateProvider);
     // Riverpod keeps the last success on errors. Respect a beta withdrawal
     // deadline even if several consecutive rechecks fail.
-    final update = result.value?.expired == true ? null : result.value;
+    final required = result.value?.requiredUpdate;
+    final update = required?.expired == true ? null : required;
     // A refresh must leave the mounted navigator, editor and live session intact.
     if (result.isLoading && !result.hasValue && !result.hasError) {
       return const ColoredBox(

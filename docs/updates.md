@@ -4,6 +4,14 @@ Release builds check at launch and when the app returns from the background. **S
 
 An active or paused class, an open class editor and a transfer can finish first. The app checks while they are open and applies a pending requirement when they close. There is no in-app postponement button on the iPhone.
 
+## Troubleshoot an iPhone check
+
+Open **Settings → About Cycle Coach → Check for updates**. A successful check names the store and the latest listed release, even when the installed version is current. After an error, tap the row to retry and note the exact message. On iOS 17.4 and later the app asks [AppDistributor.current](https://developer.apple.com/documentation/marketplacekit/appdistributor/current) for the installation source. Older devices and failed distributor requests use a verified StoreKit app transaction. An unknown source never defaults to TestFlight.
+
+- For an installation or storefront error, the app could not select the right store. Record the installed version, iOS version and message.
+- For a TestFlight network or HTTP error, check the [feed](https://raw.githubusercontent.com/Nohealz/cycle_coach/ios-updates/updates/ios.json) in Safari on the same phone. For an expiry error, check the device clock and the feed's `validUntil`.
+- If the feed lists the wrong build, check the internal group's availability and the latest sync run. A successful Safari request alone does not verify the app's installation source.
+
 ## One-time setup for the internal TestFlight group
 
 1. Use the existing Cycle Coach App Store Connect record, app ID `6755092147` and bundle `com.electrotraide.cycle-coach`. The supported audience is the internal group **CB CycleCoach Beta**. All devices running a TestFlight build receive the same release metadata. Keep everyone using these builds in that audience. Before adding another group or external testers, ensure the release is installable by everyone or implement separate audience checks.

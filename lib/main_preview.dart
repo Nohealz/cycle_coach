@@ -27,11 +27,14 @@ Widget previewApp(PreviewLibrary library, {String? update}) => ProviderScope(
     musicProvider.overrideWithValue(library),
     if (update == 'required')
       launchUpdateProvider.overrideWith(
-        (_) => const LaunchUpdate(
-          version: '0.5.0',
-          build: 42,
+        (_) => const UpdateCheckResult(
           testFlight: true,
-          preview: true,
+          requiredUpdate: LaunchUpdate(
+            version: '0.5.0',
+            build: 42,
+            testFlight: true,
+            preview: true,
+          ),
         ),
       ),
     rehearsalTimeProvider.overrideWithValue(library.clock.now),

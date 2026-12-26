@@ -3,6 +3,9 @@ import Flutter
 import MediaPlayer
 import UIKit
 import StoreKit
+#if canImport(MarketplaceKit)
+import enum MarketplaceKit.AppDistributor
+#endif
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -174,6 +177,47 @@ private final class RideMusicLibrary: NSObject, MPMediaPickerControllerDelegate,
   }
 }
 
+/// Ask the OS for the distributor directly. A TestFlight install does not
+/// need an App Store purchase, a storefront, or an online receipt refresh.
+enum UpdateDistribution {
+  case testFlight, appStore, unsupported, unverified, unavailable
+
+  #if canImport(MarketplaceKit)
+  @available(iOS 17.4, *)
+  static func from(_ distributor: AppDistributor) -> Self {
+    switch distributor {
+    case .testFlight: return .testFlight
+    case .appStore: return .appStore
+    default: return .unsupported
+    }
+  }
+  #endif
+
+  static func current() async -> Self {
+    #if canImport(MarketplaceKit)
+    if #available(iOS 17.4, *) {
+      let distributor = try? await AppDistributor.current
+      if let distributor { return Self.from(distributor) }
+    }
+    #endif
+    return await fromTransaction()
+  }
+
+  // iOS 16 through 17.3, or an unavailable distributor service. Never
+  // infer a beta from a missing receipt or an unverified transaction.
+  private static func fromTransaction() async -> Self {
+    do {
+      let result = try await StoreKit.AppTransaction.shared
+      guard case .verified(let transaction) = result else { return .unverified }
+      if transaction.environment == .sandbox { return .testFlight }
+      if transaction.environment == .production { return .appStore }
+      return .unsupported
+    } catch {
+      return .unavailable
+    }
+  }
+}
+
 /// Only Apple decides which storefront installed this binary. Remote release
 /// notes cannot provide an arbitrary link or change the distribution channel.
 @MainActor
@@ -197,18 +241,22 @@ private final class UpdateStore {
     }
   }
 
-  private func source() async -> [String: String]? {
-    guard let result = try? await StoreKit.AppTransaction.shared,
-          case .verified(let transaction) = result else { return nil }
-    let os = UIDevice.current.systemVersion
-    if transaction.environment == .sandbox {
+  private func source() async -> [String: String] {
+    let version = ProcessInfo.processInfo.operatingSystemVersion
+    let os = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+    switch await UpdateDistribution.current() {
+    case .testFlight:
       destination = URL(string: "itms-beta://")
       return ["channel": "testflight", "os": os]
-    } else if transaction.environment == .production, let id = transaction.appID {
-      guard let storefront = await StoreKit.Storefront.current else { return nil }
-      destination = URL(string: "https://apps.apple.com/app/id\(id)")
+    case .appStore:
+      guard let storefront = await StoreKit.Storefront.current else {
+        return ["issue": "storefront"]
+      }
+      destination = URL(string: "https://apps.apple.com/app/id6755092147")
       return ["channel": "appStore", "os": os, "country": storefront.countryCode]
+    case .unsupported: return ["issue": "unsupported"]
+    case .unverified: return ["issue": "unverified"]
+    case .unavailable: return ["issue": "unavailable"]
     }
-    return nil
   }
 }

@@ -11,13 +11,44 @@ import 'storefront.dart';
 
 final updateChecksEnabled = Provider<bool>((_) => false);
 
-final launchUpdateProvider = FutureProvider<LaunchUpdate?>((ref) {
+final launchUpdateProvider = FutureProvider<UpdateCheckResult?>((ref) {
   if (!ref.watch(updateChecksEnabled)) return null;
   return LaunchUpdate.check(client: http.Client());
 }, retry: (_, _) => null);
 
-/// A successful check returns null only when no compatible upgrade is available.
-/// A failed check is distinct so a transient outage cannot dismiss a known gate.
+/// Only safe, known messages reach Settings. Do not show raw platform errors,
+/// response bodies, or store account information.
+class UpdateCheckFailure implements Exception {
+  const UpdateCheckFailure(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Keep the verified listing visible in Settings even when the installed
+/// build is current. Only a compatible, newer listing can gate the app.
+class UpdateCheckResult {
+  const UpdateCheckResult({
+    required this.testFlight,
+    this.listedVersion,
+    this.requiredUpdate,
+  });
+
+  final bool testFlight;
+  final String? listedVersion;
+  final LaunchUpdate? requiredUpdate;
+
+  String get summary {
+    final store = testFlight ? 'TestFlight' : 'App Store';
+    if (requiredUpdate != null) {
+      return '$store update required after this class.';
+    }
+    if (listedVersion == null) return '$store checked. No release available.';
+    return '$store lists $listedVersion. No newer compatible version found.';
+  }
+}
+
 class LaunchUpdate {
   const LaunchUpdate({
     required this.version,
@@ -54,26 +85,52 @@ class LaunchUpdate {
   );
   static const _cacheKey = 'cycle_coach_required_update';
 
-  static Future<LaunchUpdate?> check({
+  static Future<UpdateCheckResult> check({
     required http.Client client,
     Duration timeout = const Duration(seconds: 5),
   }) async {
     final timer = Stopwatch()..start();
+    Duration remaining() => timeout - timer.elapsed;
+    var step = 'identifying the installation source';
     try {
-      final (source, package, prefs) = await (
-        _channel.invokeMapMethod<String, String>('source'),
-        PackageInfo.fromPlatform(),
-        SharedPreferences.getInstance(),
-      ).wait.timeout(timeout);
-      final beta = source?['channel'] == 'testflight';
-      final country = lookupCountry(source?['country']);
-      if (package.packageName != _bundle ||
-          !_validVersion(package.version) ||
-          !_validVersion(source?['os']) ||
-          (!beta && (source?['channel'] != 'appStore' || country == null))) {
-        throw const FormatException('Unknown installation or storefront');
+      // Keep the single startup deadline, but retain which operation failed.
+      final source = await _channel
+          .invokeMapMethod<String, String>('source')
+          .timeout(remaining());
+      final channel = source?['channel'];
+      final beta = channel == 'testflight';
+      if (source == null || (!beta && channel != 'appStore')) {
+        throw UpdateCheckFailure(switch (source?['issue']) {
+          'storefront' => 'Apple could not report the App Store country.',
+          'unsupported' => 'iOS did not identify TestFlight or the App Store.',
+          'unverified' => 'StoreKit could not verify this installation.',
+          'unavailable' => 'iOS could not retrieve the installation record.',
+          _ => 'iOS did not report how Cycle Coach was installed.',
+        });
       }
-      final os = source!['os']!;
+      final country = lookupCountry(source['country']);
+      if (!beta && country == null) {
+        throw const UpdateCheckFailure('Unknown App Store country.');
+      }
+      final os = source['os'];
+      if (os == null || !_validVersion(os)) {
+        throw const UpdateCheckFailure('Could not read the iOS version.');
+      }
+      step = 'reading the installed app version';
+      final package = await PackageInfo.fromPlatform().timeout(remaining());
+      if (package.packageName != _bundle) {
+        throw const UpdateCheckFailure(
+          'The installed app ID does not match Cycle Coach.',
+        );
+      }
+      if (!_validVersion(package.version) ||
+          (beta && int.tryParse(package.buildNumber) == null)) {
+        throw const UpdateCheckFailure(
+          'Invalid installed version or build number.',
+        );
+      }
+      step = 'reading saved update information';
+      final prefs = await SharedPreferences.getInstance().timeout(remaining());
       final key = [
         source['channel'],
         country,
@@ -87,36 +144,58 @@ class LaunchUpdate {
               'id': '$_appId',
               'country': country!,
             });
+      final service = beta ? 'TestFlight update feed' : 'App Store';
+      step = 'contacting the $service';
       LaunchUpdate? result;
+      String? listedVersion;
       try {
         final response = await client
             .get(url, headers: const {'Cache-Control': 'no-cache'})
-            .timeout(timeout - timer.elapsed);
+            .timeout(remaining());
+        if (response.statusCode != 200) {
+          throw UpdateCheckFailure(
+            'The $service returned HTTP ${response.statusCode}.',
+          );
+        }
+        step = 'validating the $service response';
         final release = _parse(response, beta);
-        result = release == null
-            ? null
-            : evaluate(
-                release,
+        if (release != null) {
+          result = evaluate(
+            release,
+            testFlight: beta,
+            installed: package.version,
+            installedBuild: package.buildNumber,
+            os: os,
+          );
+          listedVersion = beta
+              ? "${release['latest']} (${release['build']})"
+              : release['latest'] as String;
+        }
+      } catch (_) {
+        // A failed refresh cannot revoke a recent, verified requirement.
+        try {
+          final cached = prefs.getString(_cacheKey);
+          if (cached != null) {
+            final data = jsonDecode(cached) as Map;
+            if (data['key'] == key &&
+                _timestamp(data['until']).isAfter(DateTime.now().toUtc())) {
+              final required = evaluate(
+                data,
                 testFlight: beta,
                 installed: package.version,
                 installedBuild: package.buildNumber,
                 os: os,
               );
-      } catch (_) {
-        // A failed refresh cannot revoke a recent, verified requirement.
-        final cached = prefs.getString(_cacheKey);
-        if (cached != null) {
-          final data = jsonDecode(cached) as Map;
-          if (data['key'] == key &&
-              _timestamp(data['until']).isAfter(DateTime.now().toUtc())) {
-            return evaluate(
-              data,
-              testFlight: beta,
-              installed: package.version,
-              installedBuild: package.buildNumber,
-              os: os,
-            );
+              if (required != null) {
+                return UpdateCheckResult(
+                  testFlight: beta,
+                  requiredUpdate: required,
+                );
+              }
+            }
           }
+        } catch (_) {
+          // A damaged cache must not hide the original lookup failure.
         }
         rethrow;
       }
@@ -134,22 +213,35 @@ class LaunchUpdate {
                   'minOS': os,
                 }),
               )
-              .timeout(timeout - timer.elapsed);
+              .timeout(remaining());
         } else if (prefs.containsKey(_cacheKey)) {
-          await prefs.remove(_cacheKey).timeout(timeout - timer.elapsed);
+          await prefs.remove(_cacheKey).timeout(remaining());
         }
       } catch (_) {
         // A storage failure must not override a successful store response.
       }
-      return result;
+      return UpdateCheckResult(
+        testFlight: beta,
+        listedVersion: listedVersion,
+        requiredUpdate: result,
+      );
+    } on UpdateCheckFailure {
+      rethrow;
+    } on TimeoutException {
+      throw UpdateCheckFailure('Timed out while $step.');
+    } on http.ClientException {
+      throw UpdateCheckFailure('Network error while $step.');
+    } on MissingPluginException {
+      throw UpdateCheckFailure('Missing iOS service while $step.');
+    } catch (_) {
+      throw UpdateCheckFailure('Error while $step.');
     } finally {
       client.close();
     }
   }
 
   static Map? _parse(http.Response response, bool beta) {
-    if (response.statusCode != 200 ||
-        response.bodyBytes.length > (beta ? 16384 : 262144)) {
+    if (response.bodyBytes.length > (beta ? 16384 : 262144)) {
       throw const FormatException('Update lookup unavailable');
     }
     final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map;
@@ -163,7 +255,9 @@ class LaunchUpdate {
       final validUntil = _timestamp(data['validUntil']);
       if (!validUntil.isAfter(now) ||
           validUntil.isAfter(now.add(const Duration(hours: 25)))) {
-        throw const FormatException('Stale TestFlight feed');
+        throw const UpdateCheckFailure(
+          'The TestFlight feed has expired or the iPhone clock is incorrect.',
+        );
       }
       final release = data['testflight'] as Map?;
       if (release == null) return null;
