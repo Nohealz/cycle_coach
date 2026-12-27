@@ -5,11 +5,10 @@ import '../../backup/activity.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
-import 'package:cycle_coach/features/class_player/presentation/class_player_screen.dart';
 import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import '../data/class_repo.dart';
+import 'saved_class_widgets.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
-import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/data/song_repository.dart';
 
 class ClassesListScreen extends ConsumerWidget {
@@ -145,10 +144,7 @@ class ClassesListScreen extends ConsumerWidget {
                             ),
                         ],
                       ),
-                      Text(
-                        '${durationToMMSS(r.duration)}  •  ${trackCount(r.entries.length)}  •  ${cueCount(r.entries.fold<int>(0, (n, e) => n + e.cues.length))}',
-                        style: const TextStyle(color: muted),
-                      ),
+                      SavedClassSummary(r),
                       if (r.entries.any(isDemo))
                         const Padding(
                           padding: EdgeInsets.only(top: 6),
@@ -161,29 +157,7 @@ class ClassesListScreen extends ConsumerWidget {
                       if (live)
                         _ActiveClassActions(active!)
                       else
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: const Text('Play'),
-                                onPressed: () => context.push(
-                                  '/class-player?id=$id',
-                                  extra: ClassPlayerScreen.checkIntent,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                icon: const Icon(Icons.edit_outlined),
-                                label: const Text('Edit'),
-                                onPressed: () =>
-                                    context.push('/create-class?id=$id'),
-                              ),
-                            ),
-                          ],
-                        ),
+                        SavedClassActions(classId: r.id),
                       if (!live && !r.entries.every(isDemo))
                         Align(
                           alignment: Alignment.center,

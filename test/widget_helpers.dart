@@ -29,6 +29,12 @@ Future<void> tap(WidgetTester t, String label) async {
   await t.pumpAndSettle();
 }
 
+Future<void> openPlayerFromHome(WidgetTester t) async {
+  expect(find.text('Cycle Coach'), findsOneWidget);
+  await tap(t, 'Play');
+  expect(find.byTooltip('End class'), findsOneWidget);
+}
+
 Future<FakeMusic> launch(
   WidgetTester t, {
   Size size = const Size(390, 844),

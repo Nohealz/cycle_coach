@@ -2,14 +2,33 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cycle_coach/features/classes/data/class_repo.dart';
+import 'package:cycle_coach/features/classes/presentation/saved_class_widgets.dart';
+import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/features/class_player/presentation/session_bar.dart';
 import 'package:cycle_coach/features/class_player/domain/live_session.dart';
 import 'package:cycle_coach/features/classes/domain/sample_ride.dart';
+import 'ride_clock.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
+
+  Future<void> _trySample(
+    BuildContext context,
+    WidgetRef ref,
+    Ride ride,
+  ) async {
+    try {
+      await ref.read(classesProvider.notifier).save(ride);
+    } catch (_) {
+      if (context.mounted) notice(context, 'Could not save sample.');
+      return;
+    }
+    if (context.mounted) {
+      context.push('/class-player?id=${Uri.encodeQueryComponent(ride.id)}');
+    }
+  }
 
   Widget _currentClass(LiveSession session) {
     final player = session.player;
@@ -55,7 +74,10 @@ class HomeScreen extends ConsumerWidget {
           error: (_, _) =>
               LibraryError(retry: () => ref.invalidate(classesProvider)),
           data: (rides) {
-            final latest = rides.firstOrNull;
+            final preview = rides.firstOrNull ?? sampleRide();
+            final featured = session == null
+                ? preview
+                : rides.where((ride) => ride.id == session.id).firstOrNull;
             return ListView(
               padding: const EdgeInsets.fromLTRB(22, 30, 22, 28),
               children: [
@@ -71,20 +93,18 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 40),
-                Text(
-                  session != null
-                      ? 'Current class'
-                      : latest == null
-                      ? 'Plan your first ride.'
-                      : 'Ready to ride?',
-                  style: const TextStyle(
-                    fontSize: 34,
-                    height: 1.1,
-                    letterSpacing: -1.4,
-                    fontWeight: FontWeight.w800,
+                if (session != null || rides.isEmpty) ...[
+                  const SizedBox(height: 40),
+                  Text(
+                    session != null ? 'Current class' : 'Plan your first ride.',
+                    style: const TextStyle(
+                      fontSize: 34,
+                      height: 1.1,
+                      letterSpacing: -1.4,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                ),
+                ],
                 const SizedBox(height: 20),
                 Container(
                   padding: const EdgeInsets.all(22),
@@ -99,127 +119,44 @@ class HomeScreen extends ConsumerWidget {
                         _currentClass(session)
                       else ...[
                         Text(
-                          latest == null ||
-                                  latest.entries.every(
-                                    (e) => e.song.source == 'demo',
-                                  )
+                          preview.entries.every(isDemo)
                               ? 'SILENT REHEARSAL'
                               : 'LAST EDITED',
                           style: accentLabel.copyWith(color: aqua),
                         ),
                         const SizedBox(height: 10),
-                        Text(latest?.name ?? 'Rolling hills', style: heading),
+                        Text(preview.name, style: heading),
                         const SizedBox(height: 6),
-                        Text(
-                          latest == null
-                              ? 'Try the cue countdown with a sample class. No music account needed.'
-                              : '${trackCount(latest.entries.length)}   •   ${durationToMMSS(latest.duration)}   •   ${cueCount(latest.entries.fold<int>(0, (n, e) => n + e.cues.length))}',
-                          style: const TextStyle(color: muted),
-                        ),
+                        if (rides.isEmpty)
+                          const Text(
+                            'Try the cue countdown with a sample class. No music account needed.',
+                            style: TextStyle(color: muted),
+                          )
+                        else
+                          SavedClassSummary(preview),
                       ],
-                      const SizedBox(height: 18),
-                      SizedBox(
-                        height: 52,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            for (final h in [
-                              8,
-                              12,
-                              14,
-                              16,
-                              16,
-                              22,
-                              26,
-                              25,
-                              28,
-                              32,
-                              34,
-                              22,
-                              19,
-                              18,
-                              22,
-                              30,
-                              37,
-                              48,
-                              48,
-                              44,
-                              32,
-                              24,
-                              19,
-                              25,
-                              31,
-                              36,
-                              41,
-                              42,
-                              32,
-                              20,
-                              16,
-                              14,
-                              12,
-                              10,
-                            ])
-                              Expanded(
-                                child: Container(
-                                  margin: const EdgeInsets.symmetric(
-                                    horizontal: 1.6,
-                                  ),
-                                  height: h.toDouble(),
-                                  decoration: BoxDecoration(
-                                    color: h > 32
-                                        ? lime
-                                        : h > 18
-                                        ? aqua
-                                        : const Color(0xff577e76),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+                      if (featured != null)
+                        RideClock(featured, key: ObjectKey(featured)),
                       const SizedBox(height: 24),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          icon: Icon(
-                            session == null
-                                ? Icons.play_arrow_rounded
-                                : Icons.graphic_eq_rounded,
-                          ),
-                          label: Text(
-                            session != null
-                                ? 'Back to Live'
-                                : latest == null
-                                ? 'Try sample class'
-                                : 'Open player',
-                          ),
-                          onPressed: () async {
-                            if (session != null) {
-                              context.push(session.location);
-                              return;
-                            }
-                            final ride = latest ?? sampleRide();
-                            if (latest == null) {
-                              try {
-                                await ref
-                                    .read(classesProvider.notifier)
-                                    .save(ride);
-                              } catch (_) {
-                                if (context.mounted) {
-                                  notice(context, 'Could not save sample.');
-                                }
-                                return;
-                              }
-                            }
-                            if (context.mounted) {
-                              context.push(
-                                '/class-player?id=${Uri.encodeQueryComponent(ride.id)}',
-                              );
-                            }
-                          },
+                      if (session == null && rides.isNotEmpty)
+                        SavedClassActions(classId: preview.id)
+                      else
+                        SizedBox(
+                          width: double.infinity,
+                          child: session != null
+                              ? FilledButton.icon(
+                                  icon: const Icon(Icons.graphic_eq_rounded),
+                                  label: const Text('Back to Live'),
+                                  onPressed: () =>
+                                      context.push(session.location),
+                                )
+                              : FilledButton.icon(
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  label: const Text('Try sample class'),
+                                  onPressed: () =>
+                                      _trySample(context, ref, preview),
+                                ),
                         ),
-                      ),
                     ],
                   ),
                 ),

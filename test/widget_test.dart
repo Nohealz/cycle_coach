@@ -52,6 +52,50 @@ void main() {
       expect((await LocalStorageService().load()).single.entries.length, 4);
     },
   );
+  testWidgets('Home edits the last saved class and checks it before Play', (
+    t,
+  ) async {
+    final music = await launch(t);
+    music.granted = true;
+    await tap(t, 'Classes');
+    await t.tap(find.text('Edit').last);
+    await t.pumpAndSettle();
+    expect(find.text('Ride 2'), findsOneWidget);
+    await t.enterText(find.byType(TextField).first, 'Evening hills');
+    await tap(t, 'Save');
+    await tap(t, 'Home');
+
+    expect(find.text('Ready to ride?'), findsNothing);
+    expect(find.text('Open player'), findsNothing);
+    expect(find.text('LAST EDITED'), findsOneWidget);
+    expect(find.text('Evening hills'), findsOneWidget);
+    await tap(t, 'Edit');
+    expect(find.text('Evening hills'), findsOneWidget);
+    expect(find.text('1. Track A2'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(music.checked, isEmpty);
+    await openPlayerFromHome(t);
+    expect(music.checked, ['A2', 'B2', 'C2']);
+    expect(music.calls, isEmpty);
+    expect(find.text('Play').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets(
+    'Home actions fit side by side with larger text on a small phone',
+    (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await launch(t, size: const Size(320, 568));
+      final play = find.text('Play').hitTestable();
+      final edit = find.text('Edit').hitTestable();
+      expect(play, findsOneWidget);
+      expect(edit, findsOneWidget);
+      expect(t.getCenter(play).dx, lessThan(t.getCenter(edit).dx));
+      expect(t.getCenter(play).dy, closeTo(t.getCenter(edit).dy, 1));
+    },
+  );
+
   for (final size in [
     const Size(375, 667),
     const Size(390, 844),
@@ -135,7 +179,7 @@ void main() {
   ) async {
     final music = await launch(t);
     music.seconds = 12;
-    await tap(t, 'Open player');
+    await openPlayerFromHome(t);
     await tap(t, 'Play');
     expect(music.current, 'A1');
     expect(music.playing, true);
@@ -286,7 +330,7 @@ void main() {
     await t.tap(find.byTooltip('End class'));
     await t.pumpAndSettle();
     expect(find.text('End class?'), findsNothing);
-    expect(find.text('Open player'), findsOneWidget);
+    expect(find.text('Play'), findsOneWidget);
     final store = PreferenceStore();
     addTearDown(store.dispose);
     await store.ready;
@@ -472,7 +516,7 @@ void main() {
       expect(find.textContaining('Track 1 of 3'), findsOneWidget);
       expect(find.text('Ride 2'), findsWidgets);
       expect(find.text('Ride 1'), findsNothing);
-      expect(find.text('Ready to ride?'), findsNothing);
+      expect(find.text('Edit'), findsNothing);
       expect(find.text('Back to Live'), findsOneWidget);
       final calls = [...music.calls];
       await tap(t, 'Back to Live');
@@ -606,7 +650,7 @@ void main() {
     (t) async {
       final music = await launch(t);
       music.seconds = 5;
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       await tap(t, 'Post');
       await tap(t, 'Climb');
       await t.enterText(find.byType(TextField).first, 'Cool down');
@@ -627,7 +671,7 @@ void main() {
     (t) async {
       final music = await launch(t);
       music.seconds = 8;
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       await tap(t, 'Play');
       final stop = find.byIcon(Icons.stop_circle_rounded);
       Color? stopColor() => IconTheme.of(t.element(stop)).color;
@@ -649,7 +693,7 @@ void main() {
       await t.tap(find.byTooltip('End class'));
       await t.pumpAndSettle();
       await tap(t, 'End class');
-      expect(find.text('Open player'), findsOneWidget);
+      expect(find.text('Play'), findsOneWidget);
       expect(find.byTooltip('Resume live class'), findsNothing);
       expect(music.playing, false);
       expect(music.awake, false);
@@ -812,7 +856,7 @@ void main() {
   ) async {
     final music = await launch(t);
     music.seconds = 6;
-    await tap(t, 'Open player');
+    await openPlayerFromHome(t);
     await tap(t, 'Play');
     await t.pageBack();
     await t.pumpAndSettle();
@@ -870,7 +914,7 @@ void main() {
     (t) async {
       final music = await launch(t);
       music.seconds = 31;
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       await tap(t, 'Play');
       await t.pump(const Duration(milliseconds: 300));
       await t.pumpAndSettle();
@@ -964,7 +1008,7 @@ void main() {
   ) async {
     final music = await launch(t);
     music.seconds = 6;
-    await tap(t, 'Open player');
+    await openPlayerFromHome(t);
     await tap(t, 'Play');
     await t.tap(find.byType(BackButton).first);
     await t.pumpAndSettle();
@@ -986,7 +1030,7 @@ void main() {
   ) async {
     final music = await launch(t);
     music.seconds = 5;
-    await tap(t, 'Open player');
+    await openPlayerFromHome(t);
     await tap(t, 'Play');
     await t.tap(find.byType(Slider));
     await t.pumpAndSettle();
@@ -1005,7 +1049,7 @@ void main() {
     (t) async {
       final music = await launch(t);
       music.seconds = 5;
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       await tap(t, 'Play');
       await tap(t, 'Post');
       music.ended = true;
@@ -1024,7 +1068,7 @@ void main() {
     (t) async {
       final music = await launch(t);
       music.seconds = 6;
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       await tap(t, 'Play');
       await t.tap(find.byType(BackButton).first);
       await t.pumpAndSettle();

@@ -19,7 +19,7 @@ Future<FakeMusic> start(
 }) async {
   final music = await launch(t, rides: rides, prefs: prefs, size: size);
   music.seconds = 5;
-  await tap(t, 'Open player');
+  await openPlayerFromHome(t);
   await tap(t, 'Play');
   await t.pump(const Duration(milliseconds: 300));
   await t.pumpAndSettle();
@@ -63,7 +63,7 @@ void main() {
       cue.copyWith(offset: Duration.zero),
     ]);
     await launch(t, rides: [base.replaceEntry(first)]);
-    await tap(t, 'Open player');
+    await openPlayerFromHome(t);
     await tap(t, 'Climb');
     expect(find.text('Edit cue'), findsOneWidget);
     await t.enterText(find.byType(TextField).first, 'Stand');
@@ -192,7 +192,7 @@ void main() {
     (t) async {
       final music = await launch(t);
       music.seconds = 5;
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       void expectReadOnly() {
         for (final label in ['Edit song', 'Edit song theme', 'Cue options']) {
           expect(find.byTooltip(label), findsNothing);
@@ -244,7 +244,7 @@ void main() {
           .replaceEntry(r.entries.elementAt(1).withCues([]));
       final music = await launch(t, rides: [empty], size: const Size(320, 568));
       music.seconds = 5;
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       final first = find.byType(TimelineTrack).first;
       expect(find.text('UPCOMING CUES'), findsNothing);
       expect(
@@ -574,7 +574,7 @@ void main() {
     'Mark cue snapshots the current second and the slider only edits the draft',
     (t) async {
       final music = await launch(t);
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       final player = t
           .widget<TimelineTrack>(find.byType(TimelineTrack).first)
           .p;
@@ -1031,7 +1031,7 @@ void main() {
     'pre-start themes persist independently of cue edits without starting audio',
     (t) async {
       final music = await launch(t);
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       await t.tap(find.byTooltip('Edit song theme'));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).first, 'Climbing');

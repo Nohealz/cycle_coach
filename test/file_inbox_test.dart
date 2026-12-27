@@ -129,7 +129,7 @@ void main() {
     'incoming share waits through play and pause until end, cancel changes nothing',
     (t) async {
       final container = await start(t);
-      await tap(t, 'Open player');
+      await openPlayerFromHome(t);
       await tap(t, 'Play');
       expect(music.playing, isTrue);
       final polls = files.polls;
@@ -167,7 +167,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Review import'), findsOneWidget);
       await tap(t, 'Cancel');
-      expect(find.text('Open player'), findsOneWidget);
+      expect(find.text('Play'), findsOneWidget);
     },
   );
 
