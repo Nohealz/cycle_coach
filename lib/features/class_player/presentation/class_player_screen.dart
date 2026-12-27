@@ -491,6 +491,7 @@ class _StudioState extends ConsumerState<_Studio> {
             offset,
             cue: existing,
             live: p,
+            accent: sectionColor(p.queue[i].kind, p.preferences),
           );
           if (result == null) return null;
           list.removeWhere((c) => c.id == result.id);

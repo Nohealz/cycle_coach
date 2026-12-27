@@ -255,12 +255,21 @@ void main() {
     await t.tap(find.byTooltip('Forward 10 seconds'));
     await t.pumpAndSettle();
     await tap(t, 'Mark cue');
+    expect(find.text('Marked 1 at 00:10'), findsOneWidget);
+    expect(t.testTextInput.isVisible, isFalse);
+    await tap(t, '1');
+    await t.tap(find.byTooltip('Adjust cue time'));
+    await t.pumpAndSettle();
     expect(
       t.widget<Slider>(find.byKey(const ValueKey('cue-time-slider'))).value,
       10,
     );
-    await t.enterText(find.byType(TextField).first, 'Start');
     await tap(t, 'Save');
+    await t.tap(find.byTooltip('Edit cue').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'Start');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
     await tap(t, 'Done');
     await tap(t, 'Save');
     await tap(t, 'Classes');

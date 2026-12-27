@@ -55,6 +55,21 @@ Ride plan({int count = 2, bool pre = false}) {
 
 void main() {
   useTestFonts();
+  testWidgets(
+    'The pre-start cue form uses the section of the song being edited',
+    (t) async {
+      await launch(t, rides: [plan(count: 1, pre: true)]);
+      await openPlayerFromHome(t);
+      await tap(t, 'Mark cue');
+      expect(
+        Theme.of(
+          t.element(find.byKey(const ValueKey('cue-time-slider'))),
+        ).colorScheme.primary,
+        const Color(0xff87caff),
+      );
+      await tap(t, 'Cancel');
+    },
+  );
   testWidgets('opening cue can be edited and removed from NOW before play', (
     t,
   ) async {

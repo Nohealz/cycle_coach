@@ -40,6 +40,7 @@ Future<FakeMusic> launch(
   Size size = const Size(390, 844),
   bool empty = false,
   List<Ride>? rides,
+  FakeMusic? music,
   String? prefs,
 }) async {
   t.view.devicePixelRatio = 1;
@@ -49,7 +50,7 @@ Future<FakeMusic> launch(
   SharedPreferences.setMockInitialValues({
     if (prefs != null) PreferenceStore.key: prefs,
   });
-  final music = FakeMusic();
+  music ??= FakeMusic();
   if (!empty) await LocalStorageService().save(rides ?? [ride('1'), ride('2')]);
   await t.pumpWidget(
     ProviderScope(

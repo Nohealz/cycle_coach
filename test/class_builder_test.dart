@@ -17,6 +17,182 @@ Finder _in(PlaylistKind kind, Finder child) =>
 void main() {
   useTestFonts();
 
+  testWidgets(
+    'Save periodically without creating another class or reusing the current draft as history',
+    (t) async {
+      await launch(t, empty: true, size: const Size(320, 568));
+      await tap(t, 'Create Class');
+      await t.enterText(find.byType(TextField).first, 'First draft');
+      await tap(t, 'Add Song');
+      await tap(t, 'Use silent demo tracks');
+      await tap(t, 'Warm-up');
+      await tap(t, 'Add (1)');
+      await tap(t, 'Save');
+      final first = (await LocalStorageService().load()).single;
+      await tap(t, 'Back to editing');
+      expect(find.text('Edit Class'), findsOneWidget);
+      expect(find.text('First draft'), findsOneWidget);
+      expect(find.text('1. Warm-up'), findsOneWidget);
+      expect(t.testTextInput.isVisible, isFalse);
+
+      await tap(t, 'Add Song');
+      await tap(t, 'Use silent demo tracks');
+      await tap(t, 'Prior Classes');
+      expect(find.text('Warm-up'), findsNothing);
+      await tap(t, 'Songs');
+      await tap(t, 'Rolling hills');
+      await tap(t, 'Add (1)');
+      await t.enterText(find.byType(TextField).first, 'Finished ride');
+      await tap(t, 'Save');
+      final next = (await LocalStorageService().load()).single;
+      expect(next.id, first.id);
+      expect(next.createdAt, first.createdAt);
+      expect(next.name, 'Finished ride');
+      expect(next.entries.first.song.id, first.entries.single.song.id);
+      expect(next.entries.map((e) => e.song.title), [
+        'Warm-up',
+        'Rolling hills',
+      ]);
+
+      await tap(t, 'Back to editing');
+      await t.enterText(find.byType(TextField).first, 'Unsaved change');
+      await t.tap(find.byType(BackButton).first);
+      await t.pumpAndSettle();
+      await tap(t, 'Discard');
+      await tap(t, 'Classes');
+      expect(find.text('Finished ride'), findsOneWidget);
+      expect(find.text('First draft'), findsNothing);
+      expect(find.text('Unsaved change'), findsNothing);
+      await tap(t, 'Edit');
+      expect(find.text('2. Rolling hills'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Back to editing preserves scroll, folds and saved state on an existing class',
+    (t) async {
+      final original = sampleRide();
+      t.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await launch(t, rides: [original], size: const Size(320, 568));
+      await tap(t, 'Edit');
+      await tap(t, 'Pre-Workout');
+      final scroll = find.byType(Scrollable).first;
+      await t.scrollUntilVisible(
+        find.text('Start Over'),
+        260,
+        scrollable: scroll,
+      );
+      await t.pumpAndSettle();
+      final position = t.state<ScrollableState>(scroll).position;
+      final offset = position.pixels;
+      expect(offset, greaterThan(200));
+      await tap(t, 'Save');
+      expect(find.text('Back to editing').hitTestable(), findsOneWidget);
+      await tap(t, 'Back to editing');
+      expect(position.pixels, closeTo(offset, 1));
+      expect(find.text('Start Over').hitTestable(), findsOneWidget);
+      await t.scrollUntilVisible(
+        find.text('Class name'),
+        -200,
+        scrollable: scroll,
+      );
+      await t.pumpAndSettle();
+      expect(find.text('1. Warm-up'), findsNothing);
+      expect(find.text('1. Cadence push'), findsOneWidget);
+      await tap(t, 'Save');
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('Edit Class'), findsOneWidget);
+      await t.tap(find.byType(BackButton).first);
+      await t.pumpAndSettle();
+      expect(find.text('Discard changes?'), findsNothing);
+      expect(find.text('Cycle Coach'), findsOneWidget);
+      expect((await LocalStorageService().load()).single.id, original.id);
+    },
+  );
+
+  for (final (kind, target, expected) in [
+    (PlaylistKind.workout, 'B1', ['A1', 'A1', 'B1']),
+    (PlaylistKind.post, 'C1', ['A1', 'C1']),
+  ]) {
+    testWidgets('Paste above Track $target is in the row and works once', (
+      t,
+    ) async {
+      t.platformDispatcher.textScaleFactorTestValue = 1.4;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      final base = ride('1');
+      final source = base.entries.first.withTheme('Hill repeats');
+      await launch(
+        t,
+        size: const Size(320, 568),
+        rides: [base.replaceEntry(source)],
+      );
+      await tap(t, 'Edit');
+      expect(find.text('Paste'), findsNothing);
+      final menu = _in(
+        PlaylistKind.workout,
+        find.byTooltip('Track options'),
+      ).first;
+      await t.ensureVisible(menu);
+      await t.pumpAndSettle();
+      await t.tap(menu);
+      await t.pumpAndSettle();
+      await tap(t, 'Copy song');
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      await t.ensureVisible(menu);
+      await t.pumpAndSettle();
+      await t.tap(menu);
+      await t.pumpAndSettle();
+      expect(find.text('Copy song'), findsOneWidget);
+      expect(find.text('Paste above'), findsNothing);
+      expect(find.text('Paste below'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Paste'),
+        ),
+        findsNothing,
+      );
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      final targetButton = _in(
+        kind,
+        find.byTooltip('Paste above Track $target'),
+      );
+      await t.scrollUntilVisible(
+        targetButton,
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: targetButton,
+          matching: find.byIcon(Icons.arrow_upward_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(targetButton.hitTestable(), findsOneWidget);
+      await t.tap(targetButton);
+      await t.pumpAndSettle();
+      expect(find.text('Paste'), findsNothing);
+      expect(find.text('Paste Song'), findsNothing);
+      await tap(t, 'Save');
+      await tap(t, 'Home');
+      final saved = (await LocalStorageService().load()).single;
+      final tracks = saved.sections[kind]!;
+      expect(tracks.map((e) => e.song.appleMusicId), expected);
+      final pasted = tracks[tracks.length - 2];
+      expect(pasted.song.id, isNot(source.song.id));
+      expect(pasted.theme, source.theme);
+      expect(pasted.cues.single.id, isNot(source.cues.single.id));
+      expect(pasted.cues.single.offset, source.cues.single.offset);
+      expect(saved.entries.first.theme, source.theme);
+    });
+  }
+
   for (final reduce in [false, true]) {
     testWidgets(
       'a missing name returns to the top of a long draft (reduce motion $reduce)',
@@ -89,7 +265,7 @@ void main() {
     await tap(t, 'Warm-up');
     await tap(t, 'Add (1)');
     await tap(t, 'Save');
-    for (final label in ['Open player', 'Classes', 'Home']) {
+    for (final label in ['Open player', 'Back to editing', 'Classes', 'Home']) {
       expect(find.text(label).hitTestable(), findsOneWidget);
     }
     await tap(t, 'Home');

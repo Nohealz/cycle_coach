@@ -7,10 +7,12 @@ class SongThemeField extends StatelessWidget {
     required this.initial,
     required this.onChanged,
     this.autofocus = false,
+    this.compact = false,
   });
   final String initial;
   final ValueChanged<String> onChanged;
   final bool autofocus;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => TextFormField(
@@ -20,11 +22,11 @@ class SongThemeField extends StatelessWidget {
     textCapitalization: TextCapitalization.words,
     textInputAction: TextInputAction.done,
     onTapOutside: (_) => FocusScope.of(context).unfocus(),
-    decoration: const InputDecoration(
+    decoration: InputDecoration(
       isDense: true,
-      labelText: 'Song theme (optional)',
+      labelText: compact ? 'Theme' : 'Song theme (optional)',
       hintText: 'Standing climb',
-      prefixIcon: Icon(Icons.flag_outlined, size: 18),
+      prefixIcon: compact ? null : const Icon(Icons.flag_outlined, size: 18),
     ),
   );
 }

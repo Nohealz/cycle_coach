@@ -10,6 +10,8 @@ import 'package:cycle_coach/shared/music/demo_tracks.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
+import 'package:cycle_coach/features/classes/domain/prior_songs.dart';
+import 'cue_reuse.dart';
 import 'music_tile.dart';
 import 'selection_check.dart';
 
@@ -17,13 +19,19 @@ class SongPicker extends ConsumerStatefulWidget {
   const SongPicker({
     super.key,
     this.single = false,
+    this.saved = const [],
+    this.editing,
     this.section = PlaylistKind.workout,
   });
   final PlaylistKind section;
   final bool single;
+  final List<Ride> saved;
+  final String? editing;
   @override
   ConsumerState<SongPicker> createState() => _PickerState();
 }
+
+enum _SourceTab { songs, playlists, prior }
 
 typedef _Playlist = ({String id, String name});
 
@@ -36,7 +44,15 @@ class _PickerState extends ConsumerState<SongPicker>
   void dismissSearch() =>
       searchFocus.unfocus(disposition: UnfocusDisposition.scope);
   final scroll = ScrollController();
-  final selected = <String, Entry>{};
+  final selected = <Object, Entry>{};
+  late final prior = PriorSongs(
+    widget.saved,
+    source: music.source,
+    editing: widget.editing,
+  );
+  _SourceTab tab = _SourceTab.songs;
+  bool get showPrior => tab == _SourceTab.prior;
+  bool get showLists => tab == _SourceTab.playlists && playlist == null;
   final demoTracksList = demoTracks();
   List<Entry> tracks = [];
   List<_Playlist> playlists = [];
@@ -44,7 +60,7 @@ class _PickerState extends ConsumerState<SongPicker>
   String playlistFilter = '';
   LibraryAccess access = LibraryAccess.undetermined;
   String? error;
-  bool demo = false, showLists = false, busy = false, picking = false;
+  bool demo = false, busy = false, picking = false;
   bool verifying = false;
   int generation = 0;
   int? nextOffset;
@@ -54,8 +70,17 @@ class _PickerState extends ConsumerState<SongPicker>
   bool get searchPlaylist =>
       playlist != null && (preview || music.device != null);
   bool get connected => access == LibraryAccess.authorized;
-  String keyOf(Entry e) =>
-      '${e.song.source}/${music.trackId(e) ?? e.song.title}';
+  Object keyOf(Entry e) => recordingKey(e) ?? e.song.id;
+
+  String? historyLabel(Entry e) {
+    if (widget.single) return null;
+    final sets = prior.matches(e);
+    if (sets.isEmpty) return showPrior ? 'No prior cues' : null;
+    if (!showPrior) return setCount(sets.length);
+    final labels = sets.take(2).map((set) => set.label).join(' / ');
+    final more = sets.length > 2 ? ' +${sets.length - 2}' : '';
+    return '${setCount(sets.length)} · $labels$more';
+  }
 
   @override
   void initState() {
@@ -96,7 +121,7 @@ class _PickerState extends ConsumerState<SongPicker>
     playlists = [];
     playlist = null;
     nextOffset = null;
-    showLists = false;
+    tab = _SourceTab.songs;
     playlistFilter = '';
     search.clear();
     selected.removeWhere((_, entry) => entry.song.source == music.source);
@@ -145,7 +170,7 @@ class _PickerState extends ConsumerState<SongPicker>
         updateAccess(status);
         busy = false;
       });
-      if (connected) await load();
+      if (connected && !showPrior) await load();
     } catch (e) {
       if (mounted && current == generation) failure(e);
     }
@@ -202,6 +227,11 @@ class _PickerState extends ConsumerState<SongPicker>
   }
 
   void searchChanged(String input) {
+    if (showPrior || demo) {
+      setState(() {});
+      resetScroll();
+      return;
+    }
     // Playlist names arrive with the first library page. Filter locally so
     // typing cannot switch tabs or invalidate an in-flight library refresh.
     if (showLists) {
@@ -212,8 +242,10 @@ class _PickerState extends ConsumerState<SongPicker>
     debounce?.cancel();
     generation++;
     setState(() {
-      if (!searchPlaylist) playlist = null;
-      showLists = false;
+      if (!searchPlaylist) {
+        playlist = null;
+        tab = _SourceTab.songs;
+      }
       nextOffset = null;
       tracks = [];
       busy = true;
@@ -222,7 +254,8 @@ class _PickerState extends ConsumerState<SongPicker>
     debounce = Timer(const Duration(milliseconds: 320), load);
   }
 
-  void navigate({bool lists = false, _Playlist? open}) {
+  void navigate({_SourceTab target = _SourceTab.songs, _Playlist? open}) {
+    final lists = target == _SourceTab.playlists;
     debounce?.cancel();
     generation++;
     resetScroll();
@@ -233,12 +266,12 @@ class _PickerState extends ConsumerState<SongPicker>
       search.clear();
     }
     setState(() {
-      showLists = lists;
+      tab = open == null ? target : _SourceTab.playlists;
       playlist = open;
       busy = false;
       error = null;
     });
-    if (!lists || playlists.isEmpty) load();
+    if (!demo && !showPrior && (!lists || playlists.isEmpty)) load();
   }
 
   void switchSource() {
@@ -249,7 +282,7 @@ class _PickerState extends ConsumerState<SongPicker>
     setState(() {
       demo = !demo;
       playlist = null;
-      showLists = false;
+      tab = _SourceTab.songs;
       error = null;
       busy = false;
     });
@@ -265,7 +298,19 @@ class _PickerState extends ConsumerState<SongPicker>
       if (checked.isEmpty) {
         setState(selected.clear);
       } else {
-        Navigator.pop(context, checked);
+        final result = widget.single
+            ? checked
+            : await reviewCues(
+                context,
+                checked,
+                prior,
+                sectionColor(widget.section, ref.read(preferencesProvider)),
+              );
+        if (mounted &&
+            result != null &&
+            ModalRoute.isCurrentOf(context) == true) {
+          Navigator.pop(context, result);
+        }
       }
     } finally {
       verifying = false;
@@ -401,6 +446,7 @@ class _PickerState extends ConsumerState<SongPicker>
       entry: entry,
       device: demo || !artwork ? null : music.device,
       order: order[keyOf(entry)],
+      historyLabel: historyLabel(entry),
       accent: accent,
       single: widget.single,
       onTap: () => toggle(entry),
@@ -418,6 +464,10 @@ class _PickerState extends ConsumerState<SongPicker>
         : playlists
               .where((p) => p.name.toLowerCase().contains(filter))
               .toList(growable: false);
+    Widget segment(String label) => SizedBox(
+      height: 40,
+      child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1)),
+    );
     final header = <Widget>[
       if (demo) ...[
         const Text(
@@ -425,7 +475,6 @@ class _PickerState extends ConsumerState<SongPicker>
           style: TextStyle(color: muted),
         ),
         const SizedBox(height: 12),
-        for (final e in demoTracksList) song(e),
       ] else ...[
         Row(
           children: [
@@ -453,12 +502,16 @@ class _PickerState extends ConsumerState<SongPicker>
               label: const Text('Open iPhone music picker'),
             ),
           ),
+      ],
+      if (!demo || showPrior)
         TapRegion(
           onTapOutside: (_) => dismissSearch(),
           child: CupertinoSearchTextField(
             controller: search,
             focusNode: searchFocus,
-            placeholder: showLists
+            placeholder: showPrior
+                ? 'Song, artist, theme or class'
+                : showLists
                 ? 'Search playlists'
                 : searchPlaylist
                 ? 'Search this playlist'
@@ -470,70 +523,98 @@ class _PickerState extends ConsumerState<SongPicker>
             onChanged: searchChanged,
             onSubmitted: (_) {
               dismissSearch();
-              if (!showLists) load();
+              if (!showLists && !showPrior && !demo) load();
             },
           ),
         ),
-        const SizedBox(height: 14),
-        CupertinoSlidingSegmentedControl<bool>(
-          groupValue: showLists || playlist != null,
-          thumbColor: line,
-          backgroundColor: panel,
-          children: const {false: Text('Songs'), true: Text('Playlists')},
-          onValueChanged: (v) => navigate(lists: v == true),
+      const SizedBox(height: 14),
+      CupertinoSlidingSegmentedControl<_SourceTab>(
+        groupValue: tab,
+        proportionalWidth: true,
+        thumbColor: line,
+        backgroundColor: panel,
+        children: {
+          _SourceTab.songs: segment('Songs'),
+          if (!demo) _SourceTab.playlists: segment('Playlists'),
+          _SourceTab.prior: segment('Prior Classes'),
+        },
+        onValueChanged: (v) {
+          if (v != null) navigate(target: v);
+        },
+      ),
+      const SizedBox(height: 10),
+      if (playlist != null) ...[
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'All playlists',
+              icon: const Icon(Icons.chevron_left),
+              onPressed: () => navigate(target: _SourceTab.playlists),
+            ),
+            Expanded(
+              child: Text(
+                playlist!.name,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (!widget.single && tracks.isNotEmpty)
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () {
+                        if (allSelected) {
+                          setState(() {
+                            for (final e in tracks) {
+                              selected.remove(keyOf(e));
+                            }
+                          });
+                        } else if (nextOffset == null) {
+                          setState(() {
+                            for (final e in tracks) {
+                              selected.putIfAbsent(keyOf(e), () => e);
+                            }
+                          });
+                        } else {
+                          load(append: true, all: true);
+                        }
+                      },
+                child: Text(allSelected ? 'Deselect all' : 'Select all'),
+              ),
+          ],
         ),
-        const SizedBox(height: 10),
-        if (playlist != null) ...[
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'All playlists',
-                icon: const Icon(Icons.chevron_left),
-                onPressed: () => navigate(lists: true),
-              ),
-              Expanded(
-                child: Text(
-                  playlist!.name,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-              if (!widget.single && tracks.isNotEmpty)
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () {
-                          if (allSelected) {
-                            setState(() {
-                              for (final e in tracks) {
-                                selected.remove(keyOf(e));
-                              }
-                            });
-                          } else if (nextOffset == null) {
-                            setState(() {
-                              for (final e in tracks) {
-                                selected.putIfAbsent(keyOf(e), () => e);
-                              }
-                            });
-                          } else {
-                            load(append: true, all: true);
-                          }
-                        },
-                  child: Text(allSelected ? 'Deselect all' : 'Select all'),
-                ),
-            ],
-          ),
-        ],
-        if (error != null) ...[
-          Text(error!, style: const TextStyle(color: Colors.amber)),
-          TextButton(
-            onPressed: () => load(append: nextOffset != null),
-            child: const Text('Retry'),
-          ),
-        ],
       ],
+      if (error != null) ...[
+        Text(error!, style: const TextStyle(color: Colors.amber)),
+        TextButton(
+          onPressed: () => load(append: nextOffset != null),
+          child: const Text('Retry'),
+        ),
+      ],
+      if (showPrior)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: Text('From saved classes', style: TextStyle(color: muted)),
+        ),
     ];
+    final entries = showPrior
+        ? prior.search(search.text, demoOnly: demo)
+        : demo
+        ? demoTracksList
+        : tracks;
     final footer = <Widget>[
-      if (!demo) ...[
+      if (showPrior && entries.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 22),
+          child: Text(
+            search.text.trim().isNotEmpty
+                ? 'No matching songs in prior classes.'
+                : demo
+                ? 'No silent tracks in other saved classes.'
+                : 'Songs from other saved classes will appear here.',
+            style: const TextStyle(color: muted),
+          ),
+        )
+      else if (!demo && !showPrior) ...[
         if (busy)
           const LinearProgressIndicator()
         else if (error == null && !showLists && nextOffset != null)
@@ -561,8 +642,7 @@ class _PickerState extends ConsumerState<SongPicker>
           ),
       ],
     ];
-    final entries = tracks;
-    final count = demo ? 0 : lists?.length ?? entries.length;
+    final count = lists?.length ?? entries.length;
     return ListView.builder(
       controller: scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -603,7 +683,7 @@ class _PickerState extends ConsumerState<SongPicker>
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         if (playlist != null) {
-          navigate(lists: true);
+          navigate(target: _SourceTab.playlists);
           return;
         }
         final discard = await confirm(

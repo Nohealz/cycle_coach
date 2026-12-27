@@ -7,6 +7,7 @@ import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
+import 'package:cycle_coach/shared/theme/reorder_lift.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
@@ -76,6 +77,9 @@ class _DraftState extends ConsumerState<_Draft> {
   final _collapsed = <PlaylistKind>{};
   final _panelScroll = ExpansionScroll();
   final _bodies = {for (final kind in PlaylistKind.values) kind: GlobalKey()};
+  // A new class stays on its original route when the instructor saves
+  // periodically. Keep the identity of the last successful save here.
+  late Ride? _lastSaved = widget.original;
   bool dirty = false, saving = false;
   Entry? clipboard;
 
@@ -220,9 +224,9 @@ class _DraftState extends ConsumerState<_Draft> {
     }
     final now = DateTime.now();
     final ride = Ride(
-      id: widget.original?.id ?? newId(),
+      id: _lastSaved?.id ?? newId(),
       name: name.text.trim(),
-      createdAt: widget.original?.createdAt ?? now,
+      createdAt: _lastSaved?.createdAt ?? now,
       updatedAt: now,
       sections: sections,
       shufflePre: shuffle[PlaylistKind.pre]!,
@@ -243,7 +247,11 @@ class _DraftState extends ConsumerState<_Draft> {
       return;
     }
     if (!mounted) return;
-    setState(() => dirty = false);
+    setState(() {
+      _lastSaved = ride;
+      dirty = false;
+      saving = false;
+    });
     final destination = await showDialog<String>(
       animationStyle: AppMotion.dialog(context),
       context: context,
@@ -267,6 +275,15 @@ class _DraftState extends ConsumerState<_Draft> {
                 ),
                 child: const Text('Open player'),
               ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text(
+                  'Back to editing',
+                  textAlign: TextAlign.center,
+                ),
+                onPressed: () => Navigator.pop(ctx),
+              ),
               const SizedBox(height: 6),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
@@ -286,15 +303,21 @@ class _DraftState extends ConsumerState<_Draft> {
         ),
       ),
     );
-    if (mounted) context.go(destination ?? '/classes');
+    if (mounted && destination != null) context.go(destination);
   }
 
   Future<void> add(PlaylistKind kind, {int? replace}) async {
     finishName();
+    final saved = ref.read(classesProvider).requireValue;
     final selected = await Navigator.push<List<Entry>>(
       context,
       MaterialPageRoute(
-        builder: (_) => SongPicker(single: replace != null, section: kind),
+        builder: (_) => SongPicker(
+          single: replace != null,
+          section: kind,
+          saved: saved,
+          editing: _lastSaved?.id,
+        ),
       ),
     );
     if (!mounted || selected == null || selected.isEmpty) return;
@@ -408,10 +431,6 @@ class _DraftState extends ConsumerState<_Draft> {
                 ('Edit cues', Icons.sticky_note_2_outlined),
                 ('Select', Icons.check_circle_outline),
                 ('Copy song', Icons.copy_outlined),
-                if (clipboard != null) ...[
-                  ('Paste above', Icons.vertical_align_top),
-                  ('Paste below', Icons.vertical_align_bottom),
-                ],
                 ('Replace track', Icons.swap_horiz_rounded),
                 ('Remove', Icons.remove_circle_outline),
               ])
@@ -439,11 +458,7 @@ class _DraftState extends ConsumerState<_Draft> {
         startSelection(entry);
       case 'Copy song':
         setState(() => clipboard = entry);
-        notice(context, 'Copied song, theme and cues for one paste.');
-      case 'Paste above':
-        await paste(kind, index);
-      case 'Paste below':
-        await paste(kind, index + 1);
+        notice(context, 'Copied song and cues. Tap ↑ Paste to insert above.');
       case 'Replace track':
         await add(kind, replace: index);
       case 'Remove':
@@ -493,9 +508,7 @@ class _DraftState extends ConsumerState<_Draft> {
               )
             : AppBar(
                 leading: BackButton(onPressed: back),
-                title: Text(
-                  widget.original == null ? 'Create Class' : 'Edit Class',
-                ),
+                title: Text(_lastSaved == null ? 'Create Class' : 'Edit Class'),
                 actions: [
                   TextButton(
                     onPressed: saving ? null : save,
@@ -642,17 +655,11 @@ class _DraftState extends ConsumerState<_Draft> {
                           FocusScope.of(context).focusedChild?.unfocus();
                         },
                         proxyDecorator: (child, _, animation) =>
-                            AnimatedBuilder(
-                              animation: animation,
-                              builder: (context, child) => _SongLift(
-                                key: const ValueKey('moving-song'),
-                                accent: accent,
-                                amount: Curves.easeOutBack.transform(
-                                  animation.value,
-                                ),
-                                child: child!,
-                              ),
-                              child: child,
+                            ReorderLift.proxy(
+                              child,
+                              animation,
+                              accent: accent,
+                              key: const ValueKey('moving-song'),
                             ),
                         itemCount: items.length,
                         onReorder: (from, to) => edit(() {
@@ -771,7 +778,7 @@ class _DraftState extends ConsumerState<_Draft> {
         duration: AppMotion.duration(context, AppMotion.control),
         curve: Curves.easeOutCubic,
         builder: (_, amount, child) =>
-            _SongLift(accent: accent, amount: amount, child: child!),
+            ReorderLift(accent: accent, amount: amount, child: child!),
         child: child,
       ),
       child: Container(
@@ -852,59 +859,52 @@ class _DraftState extends ConsumerState<_Draft> {
                 ),
               ],
             ),
-            SongThemeField(
-              key: ValueKey('theme-${e.song.id}'),
-              initial: e.theme,
-              onChanged: (value) {
-                final changed = items[i].withTheme(value);
-                if (dirty) {
-                  items[i] = changed;
-                } else {
-                  edit(() => items[i] = changed);
-                }
-              },
+            Row(
+              children: [
+                Expanded(
+                  child: SongThemeField(
+                    key: ValueKey('theme-${e.song.id}'),
+                    initial: e.theme,
+                    compact: clipboard != null,
+                    onChanged: (value) {
+                      final changed = items[i].withTheme(value);
+                      if (dirty) {
+                        items[i] = changed;
+                      } else {
+                        edit(() => items[i] = changed);
+                      }
+                    },
+                  ),
+                ),
+                MotionSize(
+                  alignment: Alignment.centerRight,
+                  child: clipboard == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Tooltip(
+                            message: 'Paste above ${e.song.title}',
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: accent,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.arrow_upward_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Paste'),
+                              onPressed: () => paste(kind, i),
+                            ),
+                          ),
+                        ),
+                ),
+              ],
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _SongLift extends StatelessWidget {
-  const _SongLift({
-    super.key,
-    required this.accent,
-    required this.amount,
-    required this.child,
-  });
-
-  final Color accent;
-  final double amount;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final lift = reduce ? (amount > 0 ? 1.0 : 0.0) : amount;
-    final tint = lift.clamp(0.0, 1.0);
-    return Transform.scale(
-      scale: reduce ? 1 : 1 + .035 * lift,
-      child: Material(
-        animationDuration: Duration.zero,
-        elevation: 14 * lift,
-        shadowColor: Colors.black,
-        color: lift == 0
-            ? Colors.transparent
-            : Color.alphaBlend(accent.withValues(alpha: .10 * tint), panel),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(
-            color: accent.withValues(alpha: .85 * tint),
-            width: 1.5,
-          ),
-        ),
-        child: child,
       ),
     );
   }

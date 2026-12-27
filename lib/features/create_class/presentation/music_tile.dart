@@ -50,6 +50,7 @@ class MusicTile extends StatelessWidget {
     required this.order,
     required this.accent,
     required this.single,
+    this.historyLabel,
     required this.onTap,
   });
   final Entry entry;
@@ -57,6 +58,7 @@ class MusicTile extends StatelessWidget {
   final int? order;
   final Color accent;
   final bool single;
+  final String? historyLabel;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
@@ -107,6 +109,13 @@ class MusicTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13, color: muted),
                     ),
+                    if (historyLabel case final label?)
+                      Text(
+                        label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: aqua),
+                      ),
                     if (version.isNotEmpty)
                       Text(
                         version,
