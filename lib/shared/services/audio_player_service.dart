@@ -42,6 +42,8 @@ class RidePlayer extends ChangeNotifier {
   final DateTime Function() wallClock;
   Preferences get preferences => _plan.preferences;
   Timer? _timer;
+  Duration? _confirmStartUntil;
+  bool _pausePending = false;
   Duration _startedAt = Duration.zero;
   Duration get _demoPosition => _base + (elapsed() - _startedAt);
   Duration _base = Duration.zero;
@@ -262,6 +264,8 @@ class RidePlayer extends ChangeNotifier {
   void _cancel() {
     _epoch++;
     _timer?.cancel();
+    _confirmStartUntil = null;
+    _pausePending = false;
     _clock.pause();
     if (_playing) unawaited(_awake(false));
     _playing = false;
@@ -416,6 +420,9 @@ class RidePlayer extends ChangeNotifier {
       if (position > Duration.zero) await music.seek(position);
       if (_aborted) return;
       await music.play();
+      if (_plan.hasRun) {
+        _confirmStartUntil = elapsed() + const Duration(milliseconds: 1250);
+      }
     }
     _beginClock();
   }
@@ -522,10 +529,47 @@ class RidePlayer extends ChangeNotifier {
     if (!_openingFocus && !preferences.get(Pref.background)) interrupt();
   }
 
-  Future<void> sample({bool resume = false}) async {
+  // A native Play acknowledgement and the first clock readings can disagree.
+  // Keep the last reliable cue until a second reading confirms a pause. Give
+  // a new queue a little longer to report its first playing position.
+  bool _waitForPause(PositionSample status, {required bool resume}) {
+    if (!_plan.hasRun || !_playing) return false;
+    if (status.playing ||
+        status.ended ||
+        resume ||
+        status.occurrence != entry.song.id) {
+      _confirmStartUntil = null;
+      _pausePending = false;
+      return false;
+    }
+    final first = !_pausePending;
+    _pausePending = true;
+    final deadline = _confirmStartUntil;
+    return first || (deadline != null && elapsed() < deadline);
+  }
+
+  // A slow start may finish even after we have shown the pause message.
+  // Listen briefly for an already playing queue. Never start or seek audio.
+  void _watchPausedQueue() {
+    final epoch = _epoch;
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (epoch != _epoch || _hidden || _disposed) {
+        timer.cancel();
+        return;
+      }
+      if (timer.tick >= 5) timer.cancel();
+      unawaited(_sample(probe: true));
+    });
+  }
+
+  Future<void> sample({bool resume = false}) {
     if (resume) _hidden = false;
+    return _sample(resume: resume);
+  }
+
+  Future<void> _sample({bool resume = false, bool probe = false}) async {
     if (_connection.stopPending || (_hidden && _plan.hasRun)) return;
-    final rejoin = resume && _connection.loaded && _plan.hasRun;
+    final rejoin = (resume || probe) && _connection.loaded && _plan.hasRun;
     if (busy || _polling || (!_playing && !rejoin) || _disposed) {
       return;
     }
@@ -545,10 +589,14 @@ class RidePlayer extends ChangeNotifier {
         status = await music.position();
       }
       if (_disposed || epoch != _epoch) return;
+      if (probe && (!status.playing || status.ended)) return;
+      if (_waitForPause(status, resume: resume)) return;
       final previous = position;
       final oldIndex = index;
       _clock.adopt(status, playing: _playing);
-      _clock.tick();
+      // Retain the last running timestamp for a late start. The next
+      // confirmed position tells us how much of that gap was actually played.
+      if (!_pausePending) _clock.tick();
       _clock.position = _clamp(status.position);
       if (rejoin && !_playing && status.playing && !status.ended) {
         _interrupted = false;
@@ -581,11 +629,17 @@ class RidePlayer extends ChangeNotifier {
       } else if (!status.playing && _playing) {
         _cancel();
         _playbackError = 'Playback paused. Tap Play to resume.';
+        if (_plan.hasRun && !resume) _watchPausedQueue();
       }
       if (!status.playing || previous != position || oldIndex != index) {
         _notify();
       }
     } catch (failure) {
+      // A failed optional recheck is not a request to stop the queue.
+      // A mismatched occurrence still requires the normal safety stop.
+      if (probe && !(failure is LibraryIssue && failure.code == 'changed')) {
+        return;
+      }
       if (!_disposed && epoch == _epoch) {
         await _command(_stop);
         if (_connection.stopPending) return;

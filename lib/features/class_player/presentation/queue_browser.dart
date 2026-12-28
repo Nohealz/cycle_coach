@@ -25,6 +25,22 @@ class TrackActions {
   final ValueChanged<int>? theme;
   final EditCue? edit, remove;
 
+  Widget editSong(BuildContext context, int index, {required bool live}) =>
+      PopupMenuButton<String>(
+        popUpAnimationStyle: AppMotion.menu(context),
+        tooltip: 'Edit song',
+        icon: const Icon(Icons.edit_outlined, size: 19),
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: 'cue',
+            child: Text(live ? 'Mark cue' : 'Add cue'),
+          ),
+          const PopupMenuItem(value: 'theme', child: Text('Edit theme')),
+        ],
+        onSelected: (item) =>
+            item == 'cue' ? edit?.call(index, null) : theme?.call(index),
+      );
+
   Widget? cueMenu(BuildContext context, int index, CueCard cue) => edit == null
       ? null
       : PopupMenuButton<String>(
@@ -158,12 +174,12 @@ class TimelineTrack extends StatelessWidget {
   Widget build(BuildContext context) {
     final q = p.queue[index];
     final e = q.entry;
+    final problem = _problem();
     final live = index == p.index;
     final expandable = cues.isNotEmpty;
-    final cueSummary = lead && live && p.hasStarted
-        ? (cues.length == 1 ? '1 more cue' : '${cues.length} more cues')
-        : cueCount(cues.length);
-    final accent = sectionColor(q.kind, p.preferences);
+    final cueSummary = cueCount(cues.length);
+    final past = index < p.index;
+    final accent = past ? muted : sectionColor(q.kind, p.preferences);
     final canEdit = actions.edit != null;
     final number = index - p.first(q.kind) + 1;
     final upNext = highlighted && index == p.nextIndex && index > p.index;
@@ -171,7 +187,7 @@ class TimelineTrack extends StatelessWidget {
     final color = expanded || live ? accent : muted;
     final duration = AppMotion.duration(context, AppMotion.expand);
     // Fold the full row into the panel without unmounting its disclosure.
-    final folded = headerInPanel && !expanded;
+    final folded = headerInPanel && !expanded && !(lead && problem != null);
     return AnimatedContainer(
       duration: duration,
       curve: AppMotion.ease,
@@ -291,7 +307,9 @@ class TimelineTrack extends StatelessWidget {
                                               : highlighted
                                               ? 18
                                               : 16,
-                                          color: live ? accent : Colors.white,
+                                          color: live || past
+                                              ? accent
+                                              : Colors.white,
                                         ),
                                     child: Text(
                                       e.displayTitle,
@@ -331,36 +349,7 @@ class TimelineTrack extends StatelessWidget {
                                       fontSize: 13,
                                     ),
                                   ),
-                                if (p.trackProblems[e.song.id]
-                                    case final issue?)
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        issue,
-                                        style: const TextStyle(
-                                          color: Colors.amber,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                      if (p.issueFor(e.song.id)
-                                          case final problem? when !p.playing)
-                                        TextButton(
-                                          onPressed:
-                                              p.busy ||
-                                                  p.locked ||
-                                                  p.checkingTracks
-                                              ? null
-                                              : () => actions.review(e.song.id),
-                                          child: Text(
-                                            problem.canChoose && canEdit
-                                                ? 'Choose copy'
-                                                : 'Details',
-                                          ),
-                                        ),
-                                    ],
-                                  ),
+                                if (problem != null) problem,
                               ],
                             ),
                           ),
@@ -370,40 +359,7 @@ class TimelineTrack extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 if (canEdit && !expandable)
-                                  PopupMenuButton<String>(
-                                    popUpAnimationStyle: AppMotion.menu(
-                                      context,
-                                    ),
-                                    tooltip: 'Edit song',
-                                    icon: const Icon(
-                                      Icons.edit_outlined,
-                                      size: 19,
-                                    ),
-                                    itemBuilder: (_) => [
-                                      PopupMenuItem(
-                                        value: 'cue',
-                                        child: Text(
-                                          live ? 'Mark cue' : 'Add cue',
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'theme',
-                                        child: Text('Edit theme'),
-                                      ),
-                                    ],
-                                    onSelected: (item) => item == 'cue'
-                                        ? actions.edit?.call(index, null)
-                                        : actions.theme?.call(index),
-                                  )
-                                else if (canEdit && lead)
-                                  IconButton(
-                                    tooltip: 'Edit song theme',
-                                    onPressed: () => actions.theme?.call(index),
-                                    icon: const Icon(
-                                      Icons.edit_outlined,
-                                      size: 19,
-                                    ),
-                                  ),
+                                  actions.editSong(context, index, live: live),
                                 if (expandable)
                                   AnimatedRotation(
                                     turns: expanded ? .5 : 0,
@@ -436,6 +392,8 @@ class TimelineTrack extends StatelessWidget {
               ),
             ),
           ),
+          if (lead && problem != null)
+            Padding(padding: const EdgeInsets.all(8), child: problem),
           if (expandable || lead)
             Builder(
               builder: (body) {
@@ -453,15 +411,38 @@ class TimelineTrack extends StatelessWidget {
     );
   }
 
+  Widget? _problem() {
+    final id = p.queue[index].entry.song.id;
+    final issue = p.trackProblems[id];
+    if (issue == null) return null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(issue, style: const TextStyle(color: Colors.amber, fontSize: 13)),
+        if (p.issueFor(id) case final problem? when !p.playing)
+          TextButton(
+            onPressed: p.busy || p.locked || p.checkingTracks
+                ? null
+                : () => actions.review(id),
+            child: Text(
+              problem.canChoose && actions.edit != null
+                  ? 'Choose copy'
+                  : 'Details',
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _details(BuildContext context, Color accent) {
     final live = index == p.index;
     final canEdit = actions.edit != null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      padding: EdgeInsets.fromLTRB(12, lead ? 4 : 0, 12, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Divider(height: 1),
+          if (!lead) const Divider(height: 1),
           if (canEdit)
             Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -481,11 +462,6 @@ class TimelineTrack extends StatelessWidget {
                   label: Text(live ? 'Mark cue' : 'Add cue'),
                 ),
               ],
-            )
-          else if (lead)
-            const Padding(
-              padding: EdgeInsets.only(top: 10, bottom: 2),
-              child: Text('UPCOMING CUES', style: accentLabel),
             ),
           if (!live)
             OutlinedButton.icon(

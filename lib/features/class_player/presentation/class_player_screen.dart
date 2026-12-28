@@ -18,6 +18,7 @@ import 'session_bar.dart';
 import 'package:cycle_coach/shared/music/song_review.dart';
 import '../domain/live_return.dart';
 import 'live_timeline.dart';
+import 'cue_display.dart';
 import 'queue_browser.dart';
 import 'studio_controls.dart';
 
@@ -332,12 +333,20 @@ class _StudioState extends ConsumerState<_Studio> {
   }
 
   void scrolled() {
-    if (returning || section != null || !scroll.hasClients) return;
-    final awayFromTop = scroll.offset > 24;
-    if (awayFromTop == (anchor != null)) return;
+    if (returning || section != null || scroll.positions.length != 1) return;
+    final awayFromLive = scroll.offset.abs() > 24;
+    final behind = scroll.offset < 0;
+    if (awayFromLive == (anchor != null) &&
+        (!awayFromLive || anchor!.behind == behind)) {
+      return;
+    }
     setState(() {
-      anchor = awayFromTop
+      if (anchor?.behind == true && (!awayFromLive || !behind)) {
+        expanded = p.index;
+      }
+      anchor = awayFromLive
           ? (
+              behind: behind,
               index: p.index,
               position: p.position,
               cards: cardsKey.currentContext?.size,
@@ -354,18 +363,39 @@ class _StudioState extends ConsumerState<_Studio> {
       scrolling = false;
       section = kind;
       anchor = null;
-      expanded = p.first(kind);
+      final first = p.first(kind);
+      expanded = first < p.index ? null : first;
     });
   }
 
   void toggleTrack(int index) {
-    setState(() => expanded = expanded == index ? null : index);
+    setState(() {
+      final history = section == null && index < (anchor?.index ?? p.index);
+      expanded = expanded != index
+          ? index
+          : history
+          ? p.index
+          : null;
+    });
+  }
+
+  Future<void> togglePreview(int index) async {
+    if (section != null || anchor != null) {
+      await backToLive();
+      if (!mounted ||
+          section != null ||
+          anchor != null ||
+          index != LiveTimeline.layoutFor(p).preview) {
+        return;
+      }
+    }
+    toggleTrack(index);
   }
 
   Future<void> backToLive() async {
     if (returning || !mounted) return;
     pendingReturn = false;
-    if (section == null && scroll.hasClients && scroll.offset != 0) {
+    if (section == null && scroll.positions.length == 1 && scroll.offset != 0) {
       returning = true;
       if (MediaQuery.disableAnimationsOf(context) ||
           p.preferences.get(Pref.reduce)) {
@@ -380,7 +410,7 @@ class _StudioState extends ConsumerState<_Studio> {
       returning = false;
       if (!mounted || section != null) return;
       // Respect a new manual gesture instead of snapping over it.
-      if (scroll.hasClients && scroll.offset > 1) {
+      if (scroll.positions.length == 1 && scroll.offset.abs() > 1) {
         scrolled();
         return;
       }
@@ -616,6 +646,60 @@ class _StudioState extends ConsumerState<_Studio> {
     if (index != p.index) await p.select(index, continuePlaying: true);
   }
 
+  // The pinned clock stays outside the scrolling queue and section
+  // transition. Only the stopped section editor needs the full screen.
+  Widget coachingArea(Widget timeline, TrackActions actions) {
+    return LayoutBuilder(
+      builder: (context, area) {
+        final frozen = anchor?.cards;
+        final keepHeight =
+            frozen != null &&
+            frozen.width == area.maxWidth &&
+            frozen.height > 0;
+        final preview = LiveTimeline.layoutFor(p).preview;
+        return Column(
+          children: [
+            // Reserve room to browse even with large text or a long cue.
+            // Keep the list still under the user's finger during a preview.
+            MotionReveal(
+              open: section == null || p.hasStarted,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: area.maxHeight * .62),
+                child: SizedBox(
+                  key: cardsKey,
+                  width: area.maxWidth,
+                  height: keepHeight ? frozen.height : null,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      width: area.maxWidth,
+                      child: ListenableBuilder(
+                        listenable: p,
+                        builder: (context, _) => CueDisplay(
+                          p,
+                          compact: area.maxHeight < 350,
+                          preview: preview,
+                          togglePreview: togglePreview,
+                          expanded:
+                              section == null &&
+                              anchor == null &&
+                              expanded == preview,
+                          actions: actions,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(child: timeline),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(preferencesProvider, (old, next) {
@@ -704,30 +788,36 @@ class _StudioState extends ConsumerState<_Studio> {
                     browse: browse,
                   );
                   final view = section;
-                  final content = MotionSwap(
+                  final timeline = MotionSwap(
                     view,
                     panel: true,
                     child: NotificationListener<ScrollNotification>(
                       onNotification: (event) => onScroll(view, event),
                       child: LiveTimeline(
                         p,
-                        cardsKey: cardsKey,
                         section: view,
                         anchor: anchor,
                         scroll: scroll,
                         expanded: expanded,
                         actions: actions,
                         turnOffRepeat: turnOffRepeat,
-                        compact: box.maxHeight < 620,
+                        backToLive: backToLive,
                       ),
                     ),
                   );
+                  final content = coachingArea(timeline, actions);
                   final footer = StudioFooter(
                     p,
                     away: away,
                     checking: checking,
                     backToLive: backToLive,
-                    review: reviewSong,
+                    actions: actions,
+                    behind:
+                        anchor?.behind ??
+                        (view != null && p.first(view) < p.index),
+                    browsingSection: view != null,
+                    showDetails: LiveTimeline.hasLiveDetails(p),
+                    expanded: expanded == p.index,
                   );
                   if (split) {
                     return Row(

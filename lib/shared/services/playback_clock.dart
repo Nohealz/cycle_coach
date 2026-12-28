@@ -99,7 +99,10 @@ class PlaybackClock {
     final now = elapsed();
     final last = _lastTick ?? now;
     final gap = now - last;
-    if (next == index &&
+    // The fast path assumes the section clock was already running. A
+    // rejoin, even one poll later, needs the actual playback delta.
+    if (playing &&
+        next == index &&
         !status.ended &&
         status.playing &&
         gap < const Duration(seconds: 2)) {

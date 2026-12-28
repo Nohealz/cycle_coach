@@ -365,9 +365,7 @@ final class MusicKitTransport {
     looping = false
   }
 
-  private func play() async throws {
-    guard !tracks.isEmpty else { throw TransportError.missing }
-    let ticket = generation
+  private func requestFewerAlerts() {
     // This is only a request to iOS. It does not enable Focus or block calls.
     if inClass && previousAlerts == nil {
       let audio = AVAudioSession.sharedInstance()
@@ -377,6 +375,12 @@ final class MusicKitTransport {
         previousAlerts = previous
       } catch { /* Some routes don't support this preference. */ }
     }
+  }
+
+  private func play() async throws {
+    guard !tracks.isEmpty else { throw TransportError.missing }
+    let ticket = generation
+    requestFewerAlerts()
     try await player.play()
     guard ticket == generation else { throw TransportError.cancelled }
     explicitPause = false
@@ -433,6 +437,9 @@ final class MusicKitTransport {
       }
     }
     if playing {
+      // A transient paused status releases the alert preference below.
+      // Reapply it when the queue resumes without a new play command.
+      if lastTick == nil && !explicitPause { requestFewerAlerts() }
       explicitPause = false
       lastTick = now
     } else {

@@ -12,15 +12,16 @@ class CueDisplay extends StatelessWidget {
   const CueDisplay(
     this.player, {
     required this.compact,
-    required this.foldCurrent,
     required this.preview,
+    required this.togglePreview,
     required this.expanded,
     required this.actions,
     super.key,
   });
   final RidePlayer player;
-  final bool compact, foldCurrent, expanded;
+  final bool compact, expanded;
   final int? preview;
+  final ValueChanged<int> togglePreview;
   final TrackActions actions;
 
   @override
@@ -39,7 +40,6 @@ class CueDisplay extends StatelessWidget {
     final canPulse = motion && prefs.get(Pref.pulse) && p.playing;
     final pulsing = canPulse && cue.warnsWithin(prefs.get(Pref.pulseAt));
     final hasNow = !p.waiting && now != null && now.title.trim().isNotEmpty;
-    final inline = foldCurrent && !p.finished && !p.waiting && next == null;
     final upcoming = preview;
     String countdown(Duration left) =>
         durationToMMSS(Duration(seconds: (left.inMilliseconds / 1000).ceil()));
@@ -74,12 +74,11 @@ class CueDisplay extends StatelessWidget {
         pulse: canPulse && warning && remaining > Duration.zero,
         warning: warning,
         expanded: !repeat && first != null ? expanded : null,
-        onTap: !repeat && first != null ? () => actions.toggle(index) : null,
+        onTap: !repeat && first != null ? () => togglePreview(index) : null,
         song: sameSong
             ? null
             : _SongLine(
                 entry: entry,
-
                 issue: p.trackProblems[entry.song.id],
                 artwork: timelineArtwork(context, p, index),
                 trailing: repeat
@@ -103,7 +102,7 @@ class CueDisplay extends StatelessWidget {
     }
 
     final rows = [
-      if (p.finished || hasNow || inline)
+      if (p.finished || hasNow)
         _CueRow(
           key: ValueKey<(int, String?)>((p.index, p.finished ? null : now?.id)),
           title: p.finished ? 'Class complete' : now?.title ?? '',
@@ -113,13 +112,6 @@ class CueDisplay extends StatelessWidget {
           menu: now == null
               ? null
               : actions.cueMenu(context, currentIndex, now),
-          song: inline
-              ? _SongLine(
-                  entry: p.entry,
-                  live: LiveLevelIndicator(p, accent),
-                  issue: p.trackProblems[p.entry.song.id],
-                )
-              : null,
           complete: p.finished,
           compact: compact,
           accent: accent,
@@ -141,11 +133,11 @@ class CueDisplay extends StatelessWidget {
               ? durationToMMSS(p.position - (now?.offset ?? Duration.zero))
               : countdown(cue.remaining),
         )
-      else if (inline && upcoming != null)
+      else if (!p.finished && !p.waiting && upcoming != null)
         nextSong(upcoming),
     ];
     return AnimatedPadding(
-      padding: EdgeInsets.only(bottom: rows.isEmpty ? 0 : 14),
+      padding: EdgeInsets.only(bottom: rows.isEmpty ? 0 : 8),
       duration: animate ? AppMotion.advance : Duration.zero,
       curve: AppMotion.ease,
       child: _CueStack(rows, animate: animate),
@@ -306,9 +298,9 @@ class _CueRow extends StatelessWidget {
             builder: (context, box) => Padding(
               padding: EdgeInsets.fromLTRB(
                 compact ? 12 : 16,
-                compact ? 8 : 12,
+                compact ? 7 : 10,
                 compact ? 10 : 14,
-                compact ? 9 : 13,
+                compact ? 7 : 10,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -347,9 +339,7 @@ class _CueRow extends StatelessWidget {
         ? 'NOW'
         : this.label;
     final delayed = offset != null && offset! > Duration.zero;
-    final caption = !hasTitle && now
-        ? const SizedBox.shrink()
-        : now
+    final caption = now
         ? DecoratedBox(
             decoration: BoxDecoration(
               color: accent,
@@ -389,44 +379,88 @@ class _CueRow extends StatelessWidget {
               ),
             ],
           );
+    // Promote in place. The countdown gives up horizontal space as its
+    // caption folds away and the NOW badge slides in beside the same title.
+    final inline = now && !complete;
+    final heading = inline
+        ? null
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              caption,
+              if (hasTitle) const SizedBox(height: 3),
+              if (delayed)
+                Text(
+                  'First cue at ${durationToMMSS(offset!)}',
+                  style: digits.copyWith(fontSize: 13, color: detail),
+                ),
+            ],
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (motion)
           AnimatedSwitcher(
-            duration: AppMotion.expand,
-            switchInCurve: const Interval(.5, 1, curve: Curves.easeOut),
-            switchOutCurve: const Interval(.5, 1, curve: Curves.easeOut),
-            child: Align(
-              key: ValueKey(label),
-              alignment: Alignment.centerLeft,
-              child: caption,
+            duration: AppMotion.advance,
+            switchInCurve: AppMotion.ease,
+            switchOutCurve: Curves.easeInOut,
+            transitionBuilder: (child, animation) => SizeTransition(
+              sizeFactor: animation,
+              axisAlignment: -1,
+              child: FadeTransition(opacity: animation, child: child),
             ),
+            child: heading,
           )
-        else
-          caption,
-        if (hasTitle) SizedBox(height: compact ? 4 : 6),
-        if (delayed)
-          Text(
-            'First cue at ${durationToMMSS(offset!)}',
-            style: digits.copyWith(fontSize: 13, color: detail),
-          ),
+        else if (heading != null)
+          heading,
         if (hasTitle)
-          Semantics(
-            liveRegion: now,
-            child: AnimatedDefaultTextStyle(
-              duration: motion ? AppMotion.advance : Duration.zero,
-              curve: AppMotion.ease,
-              style: TextStyle(
-                fontFamily: DefaultTextStyle.of(context).style.fontFamily,
-                fontSize:
-                    (now ? (compact ? 28 : 36) : (compact ? 18 : 21)) * scale,
-                height: 1.1,
-                letterSpacing: now ? -.75 : -.2,
-                fontWeight: now ? FontWeight.w800 : FontWeight.w700,
+          Row(
+            key: const ValueKey('instruction'),
+            children: [
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: inline ? 1.0 : 0.0),
+                duration: motion ? AppMotion.advance : Duration.zero,
+                curve: AppMotion.ease,
+                child: inline
+                    ? Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: SizedBox(
+                          width: 52,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: caption,
+                          ),
+                        ),
+                      )
+                    : null,
+                builder: (_, fraction, child) => ClipRect(
+                  child: Align(
+                    widthFactor: fraction,
+                    alignment: Alignment.centerRight,
+                    child: Opacity(opacity: fraction, child: child),
+                  ),
+                ),
               ),
-              child: Text(title, style: TextStyle(color: foreground)),
-            ),
+              Expanded(
+                child: Semantics(
+                  liveRegion: now,
+                  child: AnimatedDefaultTextStyle(
+                    duration: motion ? AppMotion.advance : Duration.zero,
+                    curve: AppMotion.ease,
+                    style: TextStyle(
+                      fontFamily: DefaultTextStyle.of(context).style.fontFamily,
+                      fontSize:
+                          (now ? (compact ? 21 : 24) : (compact ? 17 : 19)) *
+                          scale,
+                      height: 1.15,
+                      letterSpacing: now ? -.45 : -.2,
+                      fontWeight: now ? FontWeight.w800 : FontWeight.w700,
+                    ),
+                    child: Text(title, style: TextStyle(color: foreground)),
+                  ),
+                ),
+              ),
+            ],
           ),
       ],
     );
@@ -459,13 +493,12 @@ class _CueRow extends StatelessWidget {
 class _SongLine extends StatelessWidget {
   const _SongLine({
     required this.entry,
-    this.live,
     this.artwork,
     this.trailing,
     this.issue,
   });
   final Entry entry;
-  final Widget? live, artwork, trailing;
+  final Widget? artwork, trailing;
   final String? issue;
 
   @override
@@ -480,9 +513,7 @@ class _SongLine extends StatelessWidget {
       children: [
         Row(
           children: [
-            if (live != null)
-              SizedBox(width: 18, child: live)
-            else if (artwork != null)
+            if (artwork != null)
               SizedBox.square(dimension: 30, child: FittedBox(child: artwork))
             else
               const Icon(Icons.music_note_rounded, size: 17),
@@ -582,7 +613,7 @@ class _TimerSlot extends StatelessWidget {
                       Text(
                         timer,
                         style: digits.copyWith(
-                          fontSize: compact ? 26 : 32,
+                          fontSize: compact ? 25 : 28,
                           color: color,
                           fontWeight: FontWeight.w800,
                         ),

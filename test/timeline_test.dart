@@ -56,6 +56,239 @@ Ride plan({int count = 2, bool pre = false}) {
 void main() {
   useTestFonts();
   testWidgets(
+    'a long earlier cue list reveals its heading and returns without seeking',
+    (t) async {
+      final r = plan(count: 4);
+      final first = r.entries.first
+          .withCues([
+            for (int i = 0; i < 18; ++i)
+              CueCard(
+                id: 'past$i',
+                title: 'Effort $i',
+                offset: Duration(seconds: i * 12),
+              ),
+          ])
+          .withTheme('Flat road');
+      final music = await start(
+        t,
+        rides: [r.replaceEntry(first)],
+        size: const Size(375, 667),
+      );
+      await t.tap(find.byTooltip('Next track'));
+      await t.pumpAndSettle();
+      final calls = [...music.calls];
+      final list = find.byKey(const ValueKey('timeline'));
+      final controller = t.widget<CustomScrollView>(list).controller!;
+      await tap(t, '1 earlier song');
+      await tap(t, 'Flat road');
+      expect(find.text('Flat road').hitTestable(), findsOneWidget);
+      expect(find.text('Effort 0').hitTestable(), findsOneWidget);
+      expect(find.text('Effort 17').hitTestable(), findsNothing);
+      expect(
+        controller.offset,
+        lessThan(-controller.position.viewportDimension),
+      );
+      await tap(t, 'Back to Live');
+      expect(controller.offset, 0);
+      expect(find.text('Effort 0'), findsNothing);
+      expect(music.calls, calls);
+      await tap(t, 'Pause');
+    },
+  );
+
+  testWidgets(
+    'history honors reduced motion and disabled auto-return across track changes',
+    (t) async {
+      final r = plan(count: 4);
+      final music = await start(
+        t,
+        rides: [r.replaceEntry(r.entries.first.withCues([]))],
+        prefs:
+            '{"autoReturn":false,"reduce":true,"playerSize":1.25,"cueSize":1.4}',
+        size: const Size(320, 568),
+      );
+      await t.tap(find.byTooltip('Next track'));
+      await t.pumpAndSettle();
+      await tap(t, '1 earlier song');
+      final earlier = find.byKey(const ValueKey('earlier-0'));
+      expect(
+        find.descendant(of: earlier, matching: find.byIcon(Icons.expand_more)),
+        findsNothing,
+      );
+      await tap(t, 'Track W0');
+      final list = find.byKey(const ValueKey('timeline'));
+      final controller = t.widget<CustomScrollView>(list).controller!;
+      final before = controller.offset;
+      await sample(t, music, 35);
+      expect(controller.offset, before);
+      expect(find.text('Back to Live').hitTestable(), findsOneWidget);
+      await sample(t, music, 235);
+      expect(controller.offset, before);
+      await sample(t, music, 240, ended: true);
+      await sample(t, music, 15);
+      expect(music.current, 'W2');
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('current-song')),
+          matching: find.text('Track W2'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Back to Live').hitTestable(), findsOneWidget);
+      await t.tap(find.text('Back to Live'));
+      await t.pump();
+      expect(controller.offset, 0);
+      await t.pumpAndSettle();
+      expect(find.text('2 earlier songs'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await tap(t, 'Pause');
+    },
+  );
+
+  testWidgets(
+    'a song warning waits for a history drag to finish and only returns once',
+    (t) async {
+      final music = await start(
+        t,
+        rides: [plan(count: 6)],
+        prefs: '{"pulse":false}',
+      );
+      await t.tap(find.byTooltip('Next track'));
+      await t.pumpAndSettle();
+      await sample(t, music, 228);
+      final calls = [...music.calls];
+      final list = find.byKey(const ValueKey('timeline'));
+      final controller = t.widget<CustomScrollView>(list).controller!;
+      final finger = await t.startGesture(t.getCenter(list));
+      await finger.moveBy(const Offset(0, 25));
+      await finger.moveBy(const Offset(0, 70));
+      await t.pumpAndSettle();
+      expect(controller.offset, isNegative);
+      await sample(t, music, 230);
+      expect(controller.offset, isNegative);
+      await finger.up();
+      await t.pumpAndSettle();
+      expect(controller.offset, 0);
+      await tap(t, '1 earlier song');
+      await sample(t, music, 231);
+      expect(controller.offset, isNegative);
+      await tap(t, 'Back to Live');
+      expect(music.calls, calls);
+      await tap(t, 'Pause');
+    },
+  );
+
+  testWidgets(
+    'earlier placements open read-only while both live cues and the song stay pinned',
+    (t) async {
+      final r = plan(count: 5);
+      final music = await start(
+        t,
+        rides: [
+          r
+              .replaceEntry(
+                r.entries.first.withCues([
+                  const CueCard(
+                    id: 'a',
+                    title: 'First climb',
+                    offset: Duration.zero,
+                  ),
+                  const CueCard(
+                    id: 'b',
+                    title: 'Last sprint',
+                    offset: Duration(seconds: 20),
+                  ),
+                ]),
+              )
+              .replaceEntry(
+                r.entries.elementAt(2).withCues([
+                  const CueCard(
+                    id: 'c',
+                    title: 'Ride seated',
+                    offset: Duration.zero,
+                  ),
+                  cue,
+                ]),
+              ),
+        ],
+      );
+      for (var i = 0; i < 2; i++) {
+        await t.tap(find.byTooltip('Next track'));
+        await t.pumpAndSettle();
+      }
+      await sample(t, music, 10);
+      final calls = [...music.calls];
+      final timeline = find.byKey(const ValueKey('timeline'));
+      final controller = t.widget<CustomScrollView>(timeline).controller!;
+      final cueTop = t.getTopLeft(find.text('Ride seated'));
+      final dock = find.byKey(const ValueKey('current-song'));
+      final songTop = t.getTopLeft(dock);
+      expect(controller.offset, 0);
+      expect(find.text('Track W0').hitTestable(), findsNothing);
+      expect(find.text('First climb'), findsNothing);
+      await tap(t, '2 earlier songs');
+      expect(controller.offset, isNegative);
+      expect(find.text('Track W0').hitTestable(), findsOneWidget);
+      expect(find.text('First climb'), findsNothing);
+      await tap(t, 'Track W0');
+      expect(find.text('First climb').hitTestable(), findsOneWidget);
+      expect(find.text('Last sprint').hitTestable(), findsOneWidget);
+      await tap(t, 'Last sprint');
+      expect(find.text('Play this track'), findsNothing);
+      expect(find.byTooltip('Edit song'), findsNothing);
+      expect(t.getTopLeft(find.text('Ride seated')), cueTop);
+      expect(t.getTopLeft(dock), songTop);
+      expect(
+        find.descendant(of: dock, matching: find.text('Track W2')),
+        findsOneWidget,
+      );
+      await tap(t, 'Track W1');
+      expect(find.text('Last sprint'), findsNothing);
+      expect(find.text('Climb').hitTestable(), findsNWidgets(2));
+      await tap(t, 'Track W1');
+      expect(find.text('Climb').hitTestable(), findsOneWidget);
+      await tap(t, 'Back to Live');
+      expect(controller.offset, 0);
+      expect(find.text('Track W1').hitTestable(), findsNothing);
+      expect(music.calls, calls);
+      expect(music.playing, isTrue);
+      await tap(t, 'Pause');
+    },
+  );
+
+  testWidgets(
+    'scrolling back across sections reveals collapsed history and returns at ten seconds',
+    (t) async {
+      final music = await start(t, rides: [plan(pre: true)]);
+      await tap(t, 'Start Workout');
+      await sample(t, music, 20);
+      final list = find.byKey(const ValueKey('timeline'));
+      final controller = t.widget<CustomScrollView>(list).controller!;
+      final calls = [...music.calls];
+      await t.drag(list, const Offset(0, 220));
+      await t.pumpAndSettle();
+      expect(find.text('PRE-WORKOUT').hitTestable(), findsOneWidget);
+      expect(find.text('Track Intro').hitTestable(), findsOneWidget);
+      expect(find.text('Back to Live'), findsOneWidget);
+      await tap(t, 'Track Intro');
+      await sample(t, music, 34);
+      expect(controller.offset, isNegative);
+      expect(find.text('Climb').hitTestable(), findsNWidgets(2));
+      music.seconds = 35;
+      await t.pump(const Duration(milliseconds: 300));
+      final before = controller.offset;
+      await t.pump(const Duration(milliseconds: 300));
+      expect(controller.offset, inExclusiveRange(before, 0));
+      await t.pumpAndSettle();
+      expect(controller.offset, 0);
+      expect(find.text('Back to Live'), findsNothing);
+      expect(find.text('Climb'), findsOneWidget);
+      expect(music.calls, calls);
+      await tap(t, 'Pause');
+    },
+  );
+
+  testWidgets(
     'The pre-start cue form uses the section of the song being edited',
     (t) async {
       await launch(t, rides: [plan(count: 1, pre: true)]);
@@ -196,7 +429,10 @@ void main() {
       final music = await start(t, prefs: prefs);
       await tap(t, 'Post');
       await sample(t, music, 35);
-      await sample(t, music, 230);
+      music.seconds = 230;
+      await t.pump(const Duration(milliseconds: 300));
+      await t.pump(const Duration(milliseconds: 900));
+      expect(find.text('NEXT TRACK'), findsOneWidget);
       expect(find.text('Back to Live'), findsOneWidget);
       await tap(t, 'Pause');
     });
@@ -266,7 +502,12 @@ void main() {
         find.descendant(of: first, matching: find.byIcon(Icons.expand_more)),
         findsNothing,
       );
-      await t.tap(find.byTooltip('Edit song').first);
+      await t.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('current-song')),
+          matching: find.byTooltip('Edit song'),
+        ),
+      );
       await t.pumpAndSettle();
       await tap(t, 'Mark cue');
       await t.enterText(find.byType(TextField).first, 'Easy spin');
@@ -278,20 +519,50 @@ void main() {
       expect(find.text('UPCOMING CUES'), findsNothing);
       expect(find.byTooltip('Edit song'), findsNothing);
       expect(
-        find.descendant(of: first, matching: find.byIcon(Icons.expand_more)),
+        find.descendant(
+          of: find.byKey(const ValueKey('current-song')),
+          matching: find.byIcon(Icons.expand_more),
+        ),
         findsNothing,
       );
       expect(find.textContaining('0 cues'), findsNothing);
       await tap(t, 'Workout');
-      await tap(t, 'Track B1');
+      final song = find.descendant(
+        of: find.byKey(const ValueKey('timeline')),
+        matching: find.text('Track B1'),
+      );
+      await t.scrollUntilVisible(
+        song,
+        65,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey('timeline')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+        maxScrolls: 6,
+      );
+      await t.pumpAndSettle();
+      await t.tap(song);
+      await t.pumpAndSettle();
       expect(find.text('Play this track'), findsNothing);
       expect(find.byIcon(Icons.expand_more), findsNothing);
       expect(music.current, 'A1');
-      await t.tap(find.byTooltip('Play this track'));
+      await t.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('timeline')),
+          matching: find.byTooltip('Play this track'),
+        ),
+      );
       await t.pumpAndSettle();
       await tap(t, 'Cancel');
       expect(music.current, 'A1');
-      await t.tap(find.byTooltip('Play this track'));
+      await t.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('timeline')),
+          matching: find.byTooltip('Play this track'),
+        ),
+      );
       await t.pumpAndSettle();
       await tap(t, 'Play now');
       expect(music.current, 'B1');
@@ -321,7 +592,7 @@ void main() {
   );
 
   testWidgets(
-    'a cue-free workout leads its next section even after a failed song check',
+    'the dock identifies a cue-free workout even after a failed song check',
     (t) async {
       final r = plan(count: 1);
       final workout = r.entries.first.withCues([]).withTheme('Sprints');
@@ -338,7 +609,7 @@ void main() {
         expect(find.text('Track End'), findsOneWidget);
         expect(
           t.getBottomLeft(find.text('Sprints')).dy,
-          lessThan(t.getTopLeft(find.text('NEXT SECTION')).dy),
+          lessThan(t.getTopLeft(find.byType(Slider)).dy),
         );
       }
 
@@ -348,7 +619,13 @@ void main() {
       await tap(t, 'Play');
       checkOrder();
       await tap(t, 'Post');
-      expect(find.text('NEXT SECTION'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(CueDisplay),
+          matching: find.text('NEXT SECTION'),
+        ),
+        findsOneWidget,
+      );
       await tap(t, 'Back to Live');
       checkOrder();
       expect(music.calls, ['load W0', 'play']);
@@ -558,14 +835,14 @@ void main() {
         ),
       ]);
       final music = await start(t, rides: [r.replaceEntry(first)]);
-      final row = find.byType(TimelineTrack).first;
+      final row = find.byWidgetPredicate((w) => w is TimelineTrack && w.lead);
       final open = t.getSize(row).height;
       await t.tap(find.text('Track A1'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 150));
       final midway = t.getSize(row).height;
       await t.pumpAndSettle();
-      final closed = t.getSize(row).height;
+      final closed = row.evaluate().isEmpty ? 0.0 : t.getSize(row).height;
       expect(midway, inExclusiveRange(closed, open));
       expect(find.text('UPCOMING CUES'), findsNothing);
       expect(find.text('NOW'), findsNothing);
@@ -578,7 +855,7 @@ void main() {
       expect(find.byKey(const ValueKey('cue-B1-cue')), findsNothing);
       await tap(t, 'Track B1');
       await tap(t, 'Back to Live');
-      expect(find.text('UPCOMING CUES'), findsOneWidget);
+      expect(find.byKey(const ValueKey('cue-A1-second')), findsOneWidget);
       expect(find.text('Play this track'), findsNothing);
       expect(music.calls, ['load A1', 'play']);
       await tap(t, 'Pause');
@@ -632,7 +909,7 @@ void main() {
   );
 
   testWidgets(
-    'the last cue folds both songs into one panel and the opening cue moves into Now',
+    'the dock keeps the current song while the next track opens into Now',
     (t) async {
       final r = ride('1');
       final first = r.entries.first.withTheme('Cadence push');
@@ -657,12 +934,7 @@ void main() {
       );
       await sample(t, music, 100);
       final cards = find.byType(CueDisplay);
-      for (final text in [
-        'Cadence push',
-        'Rolling hills',
-        'Climb',
-        'Start the climb',
-      ]) {
+      for (final text in ['Rolling hills', 'Climb', 'Start the climb']) {
         expect(find.text(text), findsOneWidget);
         expect(
           find.descendant(of: cards, matching: find.text(text)),
@@ -675,7 +947,7 @@ void main() {
       );
       expect(
         t.getTopLeft(find.text('Cadence push')).dy,
-        lessThan(t.getTopLeft(find.text('NEXT TRACK')).dy),
+        greaterThan(t.getBottomLeft(find.text('NEXT TRACK')).dy),
       );
       expect(
         find.descendant(of: cards, matching: find.text('02:20')),
@@ -804,7 +1076,7 @@ void main() {
       expect(find.text('NEXT TRACK'), findsNothing);
       expect(
         find.descendant(
-          of: find.byType(CueDisplay),
+          of: find.byKey(const ValueKey('current-song')),
           matching: find.text('Track A1'),
         ),
         findsOneWidget,
@@ -854,7 +1126,7 @@ void main() {
   );
 
   testWidgets(
-    'live song travels up once and the former row stops accepting taps',
+    'the dock changes songs while the former cue fades without accepting taps',
     (t) async {
       final r = plan(count: 5);
       final tracks = r.entries.toList();
@@ -866,21 +1138,25 @@ void main() {
               .replaceEntry(tracks[1].withCues([])),
         ],
       );
-      final next = find.text('Track W1');
-      final before = t.getTopLeft(next).dy;
-      final original = t.element(next);
+      final dock = find.byKey(const ValueKey('current-song'));
+      final dockTop = t.getTopLeft(dock);
+      expect(
+        find.descendant(of: dock, matching: find.text('Track W0')),
+        findsOneWidget,
+      );
       await t.tap(find.byTooltip('Next track'));
       await t.pump();
-      await t.pump(const Duration(milliseconds: 370));
+      await t.pump(const Duration(milliseconds: 140));
       expect(music.current, 'W1');
-      expect(next, findsOneWidget);
-      expect(t.element(next), same(original));
+      expect(
+        find.descendant(of: dock, matching: find.text('Track W1')),
+        findsOneWidget,
+      );
       expect(find.text('Track W0').hitTestable(), findsNothing);
-      final midway = t.getTopLeft(next).dy;
+      expect(t.getTopLeft(dock), dockTop);
       await t.pumpAndSettle();
-      expect(find.text('Track W0'), findsNothing);
-      expect(t.element(next), same(original));
-      expect(midway, inExclusiveRange(t.getTopLeft(next).dy, before));
+      expect(find.text('Track W0').hitTestable(), findsNothing);
+      expect(find.text('Track W1'), findsOneWidget);
       expect(find.text('NEXT TRACK'), findsOneWidget);
       for (final action in ['Previous track', 'Next track', 'Previous track']) {
         await t.tap(find.byTooltip(action));
@@ -1022,19 +1298,14 @@ void main() {
       ]) {
         final previous = music.current;
         await tap(t, kind);
-        Future<void> choose() async {
-          if (kind == 'Pre') {
-            await t.tap(find.byTooltip('Play this track'));
-            await t.pumpAndSettle();
-          } else {
-            await tap(t, 'Play this track');
-          }
+        if (kind == 'Pre') {
+          expect(find.text('Play this track'), findsNothing);
+          await tap(t, 'Track Intro');
         }
-
-        await choose();
+        await tap(t, 'Play this track');
         await tap(t, 'Cancel');
         expect(music.current, previous);
-        await choose();
+        await tap(t, 'Play this track');
         await tap(t, 'Play now');
         expect(music.current, id);
         expect(music.playing, true);
@@ -1082,7 +1353,11 @@ void main() {
       expect(past, findsNothing);
       expect(find.text('Climb'), findsOneWidget);
       expect(later, findsOneWidget);
-      expect(find.textContaining('1 more cue'), findsOneWidget);
+      expect(find.text('Track A1'), findsOneWidget);
+      expect(
+        t.getTopLeft(later).dy,
+        lessThan(t.getTopLeft(find.text('Track A1')).dy),
+      );
       await sample(t, music, 45);
       expect(past, findsNothing);
       expect(later, findsNothing);
@@ -1103,7 +1378,7 @@ void main() {
       );
       expect(
         t.getBottomLeft(find.text('Track A1')).dy,
-        lessThan(t.getTopLeft(find.text('NEXT TRACK')).dy),
+        lessThan(t.getTopLeft(find.byType(Slider)).dy),
       );
       expect(find.byKey(const ValueKey('cue-A1-second')), findsNothing);
       expect(find.text('UPCOMING CUES'), findsNothing);
@@ -1121,7 +1396,7 @@ void main() {
       expect(find.text('Climb'), findsOneWidget);
       await sample(t, music, 240, ended: true);
       await sample(t, music, 10);
-      expect(find.text('Track A1'), findsNothing);
+      expect(find.text('Track A1').hitTestable(), findsNothing);
       expect(find.text('Track B1'), findsOneWidget);
       expect(find.text('POST-WORKOUT'), findsOneWidget);
       await tap(t, 'Pause');
@@ -1133,7 +1408,7 @@ void main() {
     (t) async {
       final music = await start(t, rides: [plan(count: 120)]);
       final list = find.byKey(const ValueKey('timeline'));
-      final controller = t.widget<ListView>(list).controller!;
+      final controller = t.widget<CustomScrollView>(list).controller!;
       expect(find.byType(TimelineTrack).evaluate().length, lessThan(15));
       expect(find.text('Track W119'), findsNothing);
       await t.drag(list, const Offset(0, -340));
@@ -1149,9 +1424,9 @@ void main() {
       await sample(t, music, 35);
       expect(find.text('Back to Live'), findsNothing);
       expect(controller.offset, 0);
-      await t.drag(list, const Offset(0, -280));
+      await t.drag(list, const Offset(0, -105));
       await t.pumpAndSettle();
-      await tap(t, 'Track W1');
+      await tap(t, 'Track W3');
       expect(find.text('Play this track'), findsOneWidget);
       await tap(t, 'Back to Live');
       expect(find.text('Play this track'), findsNothing);
@@ -1214,7 +1489,12 @@ void main() {
       reason: 'Drag opened browsing',
     );
     expect(
-      t.widget<ListView>(list).controller!.position.isScrollingNotifier.value,
+      t
+          .widget<CustomScrollView>(list)
+          .controller!
+          .position
+          .isScrollingNotifier
+          .value,
       isTrue,
       reason: 'Drag is still active',
     );
@@ -1284,11 +1564,11 @@ void main() {
     final list = find.byKey(const ValueKey('timeline'));
     await t.drag(list, const Offset(0, -240));
     await t.pumpAndSettle();
-    final before = t.getTopLeft(find.text('Track W3'));
+    final before = t.getTopLeft(find.text('Track W5'));
     await sample(t, music, 240, ended: true);
     await sample(t, music, 10);
     expect(music.current, 'W1');
-    expect(t.getTopLeft(find.text('Track W3')), before);
+    expect(t.getTopLeft(find.text('Track W5')), before);
     await tap(t, 'Back to Live');
     expect(find.text('NEXT CUE'), findsOneWidget);
     expect(find.text('NEXT TRACK'), findsNothing);
@@ -1316,9 +1596,9 @@ void main() {
       final list = find.byKey(const ValueKey('timeline'));
       await t.drag(list, const Offset(0, -300));
       await t.pumpAndSettle();
-      final before = t.getTopLeft(find.text('Track W1'));
+      final before = t.getTopLeft(find.text('Track W6'));
       await sample(t, music, 49);
-      expect(t.getTopLeft(find.text('Track W1')), before);
+      expect(t.getTopLeft(find.text('Track W6')), before);
       await tap(t, 'Back to Live');
       expect(find.byKey(const ValueKey('cue-W0-cue')), findsNothing);
       await tap(t, 'Pause');

@@ -19,6 +19,8 @@ class _Native extends FakeMusic implements QueueAudio {
   bool get loop => repeatFrom == 0;
   bool failRepeat = false;
   bool failStop = false;
+  // Simulate a stale status read without actually stopping the transport.
+  bool reportsPaused = false;
 
   @override
   Future<void> stop() async {
@@ -49,13 +51,18 @@ class _Native extends FakeMusic implements QueueAudio {
     calls.add('queue $current');
   }
 
+  int reads = 0;
   @override
-  Future<PositionSample> position() async => (
-    occurrence: current,
-    playing: playing,
-    ended: ended,
-    position: Duration(seconds: seconds),
-  );
+  Future<PositionSample> position() async {
+    reads++;
+    if (delay != null) return delay!.future;
+    return (
+      occurrence: current,
+      playing: playing && !reportsPaused,
+      ended: ended,
+      position: Duration(seconds: seconds),
+    );
+  }
 }
 
 void main() {
@@ -119,6 +126,205 @@ void main() {
       ];
     });
     tearDown(() => player.dispose());
+
+    test(
+      'a stale startup status cannot strand a playing song or its cues',
+      () async {
+        player = make(defaults);
+        music.seconds = 0;
+        await player.toggle();
+        music.reportsPaused = true;
+        for (final ms in [250, 500, 750]) {
+          elapsed = Duration(milliseconds: ms);
+          await player.sample();
+          expect(music.playing, isTrue);
+          expect(player.error, isNull);
+          expect(player.playing, isTrue);
+          expect(music.awake, isTrue);
+        }
+        music.reportsPaused = false;
+        music.seconds = 1;
+        elapsed = const Duration(seconds: 1);
+        await player.sample();
+        expect(player.position, elapsed);
+        music.seconds = 45;
+        elapsed = const Duration(seconds: 45);
+        await player.sample();
+        expect(player.cues.current, cue);
+        expect(player.sectionElapsed, elapsed);
+        expect(music.calls, ['queue pre1', 'play']);
+      },
+    );
+
+    test(
+      'a single paused reading cannot rewind a cue after playback is confirmed',
+      () async {
+        player = make(defaults);
+        await player.toggle();
+        music.seconds = 45;
+        elapsed = const Duration(seconds: 45);
+        await player.sample();
+        music.reportsPaused = true;
+        music.seconds = 0;
+        elapsed += const Duration(milliseconds: 250);
+        await player.sample();
+        expect(player.cues.current, cue);
+        expect(player.playing, isTrue);
+        music.reportsPaused = false;
+        music.seconds = 46;
+        elapsed = const Duration(seconds: 46);
+        await player.sample();
+        expect(player.position, elapsed);
+        expect(player.error, isNull);
+        expect(music.calls, ['queue pre1', 'play']);
+      },
+    );
+
+    test(
+      'an actual pause after startup is confirmed without restarting audio',
+      () async {
+        player = make(defaults);
+        music.seconds = 0;
+        await player.toggle();
+        music.playing = false;
+        for (var i = 1; i <= 8; i++) {
+          elapsed = Duration(milliseconds: i * 250);
+          await player.sample();
+        }
+        expect(player.playing, isFalse);
+        expect(player.error, contains('Playback paused'));
+        expect(player.sectionElapsed, Duration.zero);
+        expect(music.awake, isFalse);
+        expect(music.calls, ['queue pre1', 'play']);
+      },
+    );
+
+    test(
+      'Pause and End still work while the first status is uncertain',
+      () async {
+        player = make(defaults);
+        music.seconds = 0;
+        await player.toggle();
+        music.reportsPaused = true;
+        elapsed = const Duration(milliseconds: 250);
+        await player.sample();
+        await player.toggle();
+        expect(player.playing, isFalse);
+        expect(player.error, isNull);
+        expect(music.playing, isFalse);
+        await player.toggle();
+        await player.sample();
+        expect(await player.close(), isTrue);
+        expect(music.calls, ['queue pre1', 'play', 'pause', 'play', 'stop']);
+      },
+    );
+
+    testWidgets('a delayed start rejoins on its own without replay or seek', (
+      t,
+    ) async {
+      player = make(defaults);
+      music.seconds = 0;
+      music.reportsPaused = true;
+      await player.toggle();
+      elapsed = const Duration(milliseconds: 250);
+      await t.pump(elapsed);
+      elapsed = const Duration(seconds: 2);
+      await t.pump(const Duration(milliseconds: 1750));
+      expect(player.playing, isFalse);
+      expect(player.error, contains('Playback paused'));
+      expect(music.playing, isTrue);
+
+      music.seconds = 3;
+      music.reportsPaused = false;
+      elapsed = const Duration(seconds: 3);
+      await t.pump(const Duration(seconds: 1));
+      expect(player.playing, isTrue);
+      expect(player.error, isNull);
+      expect(player.position, elapsed);
+      expect(player.sectionElapsed, elapsed);
+      expect(music.awake, isTrue);
+      music.seconds = 4;
+      elapsed = const Duration(seconds: 4);
+      await t.pump(const Duration(milliseconds: 250));
+      expect(player.position, elapsed);
+      expect(music.calls, ['queue pre1', 'play']);
+      await player.close();
+    });
+
+    testWidgets(
+      'a pause check cannot advance an ended queue or outlive End class',
+      (t) async {
+        player = make(defaults);
+        music.seconds = 0;
+        await player.toggle();
+        music.playing = false;
+        elapsed = const Duration(seconds: 2);
+        await t.pump(const Duration(milliseconds: 500));
+        expect(player.playing, isFalse);
+        music.ended = true;
+        await t.pump(const Duration(seconds: 1));
+        expect(music.calls, ['queue pre1', 'play']);
+        expect(await player.close(), isTrue);
+        await t.pump(const Duration(seconds: 6));
+        expect(player.playing, isFalse);
+        expect(music.calls, ['queue pre1', 'play', 'stop']);
+      },
+    );
+
+    testWidgets(
+      'a sustained external pause freezes the clock and checks eventually stop',
+      (t) async {
+        player = make(defaults);
+        music.seconds = 0;
+        await player.toggle();
+        elapsed = const Duration(seconds: 1);
+        music.seconds = 1;
+        await t.pump(elapsed);
+        music.playing = false;
+        elapsed += const Duration(milliseconds: 250);
+        await t.pump(const Duration(milliseconds: 250));
+        expect(player.playing, isTrue);
+        elapsed += const Duration(milliseconds: 250);
+        await t.pump(const Duration(milliseconds: 250));
+        expect(player.playing, isFalse);
+        expect(player.sectionElapsed, const Duration(seconds: 1));
+        final before = music.reads;
+        await t.pump(const Duration(seconds: 10));
+        expect(music.reads - before, 5);
+        expect(player.playing, isFalse);
+        expect(music.calls, ['queue pre1', 'play']);
+        await player.close();
+      },
+    );
+
+    testWidgets(
+      'a delayed status cannot rejoin after selecting a different song',
+      (t) async {
+        player = make(defaults);
+        music.seconds = 0;
+        await player.toggle();
+        music.playing = false;
+        elapsed = const Duration(seconds: 2);
+        await t.pump(const Duration(milliseconds: 500));
+        expect(player.playing, isFalse);
+        final pending = Completer<PositionSample>();
+        music.delay = pending;
+        await t.pump(const Duration(seconds: 1));
+        await player.select(2);
+        pending.complete((
+          occurrence: 'pre1',
+          position: const Duration(seconds: 3),
+          playing: true,
+          ended: false,
+        ));
+        await t.pump();
+        expect(player.index, 2);
+        expect(player.playing, isFalse);
+        expect(player.position, Duration.zero);
+        expect(music.calls, ['queue pre1', 'play', 'stop']);
+        await player.close();
+      },
+    );
 
     test('resume cannot rejoin a queue awaiting a stop retry', () async {
       player = make(defaults);

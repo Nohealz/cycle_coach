@@ -5,21 +5,21 @@ import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
-import 'cue_display.dart';
 import 'queue_browser.dart';
 
-// Freeze the rows displaced by the coaching panel while browsing ahead.
-typedef TimelineLayout = ({bool foldCurrent, int? preview, int? highlight});
+// Preserve which rows are folded into the pins while browsing the list.
+typedef TimelineLayout = ({int? preview, int? highlight});
 
 typedef TimelineAnchor = ({
   int index,
   Duration position,
   Size? cards,
+  bool behind,
   TimelineLayout layout,
 });
 
-/// Build track rows lazily. When the instructor scrolls away, keep the
-/// leading row and its height stable until they return to the top.
+/// Build songs lazily on both sides of the live position. A preview keeps
+/// its place until the instructor scrolls back or returns to live.
 class LiveTimeline extends StatelessWidget {
   const LiveTimeline(
     this.p, {
@@ -27,31 +27,28 @@ class LiveTimeline extends StatelessWidget {
     required this.section,
     required this.anchor,
     required this.scroll,
-    required this.cardsKey,
     required this.actions,
     required this.turnOffRepeat,
+    required this.backToLive,
     required this.expanded,
-    required this.compact,
   });
   final RidePlayer p;
   final PlaylistKind? section;
   final TimelineAnchor? anchor;
   final ScrollController scroll;
-  final GlobalKey cardsKey;
 
   static TimelineLayout layoutFor(RidePlayer p) {
     final afterLast = p.cues.next == null && !p.finished;
-    final fold = afterLast && p.hasStarted && !p.waiting;
     final showNext = afterLast && p.preferences.get(Pref.nextTrack);
     // A manual boundary is not a promise that music is about to start.
     final preview =
-        fold &&
-            showNext &&
+        showNext &&
+            p.hasStarted &&
+            !p.waiting &&
             (p.boundary == Boundary.advance || p.boundary == Boundary.repeat)
         ? p.nextIndex
         : null;
     return (
-      foldCurrent: fold,
       preview: preview,
       highlight: showNext && preview == null && p.boundary != Boundary.repeat
           ? p.nextIndex
@@ -61,8 +58,73 @@ class LiveTimeline extends StatelessWidget {
 
   final TrackActions actions;
   final ValueChanged<PlaylistKind> turnOffRepeat;
+  final VoidCallback backToLive;
   final int? expanded;
-  final bool compact;
+
+  void showHistory(BuildContext context) {
+    if (scroll.positions.length != 1) return;
+    final position = scroll.position;
+    final target = (-position.viewportDimension * .78).clamp(
+      position.minScrollExtent,
+      0.0,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      scroll.jumpTo(target);
+    } else {
+      scroll.animateTo(
+        target,
+        duration: AppMotion.section,
+        curve: AppMotion.ease,
+      );
+    }
+  }
+
+  Widget historyLink(BuildContext context, int first) {
+    final behind = anchor?.behind ?? false;
+    final color = behind ? sectionColor(p.kind, p.preferences) : muted;
+    final label = behind || first == 0
+        ? (hasLiveDetails(p) ? 'Upcoming cues' : 'Live position')
+        : first == 1
+        ? '1 earlier song'
+        : '$first earlier songs';
+    return MotionReveal(
+      open: first > 0,
+      child: Row(
+        children: [
+          const Expanded(child: Divider()),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: color),
+            icon: AnimatedRotation(
+              turns: behind ? 0 : .5,
+              duration: AppMotion.duration(context, AppMotion.control),
+              child: const Icon(Icons.expand_more, size: 17),
+            ),
+            label: AnimatedSwitcher(
+              duration: AppMotion.duration(context, AppMotion.expand),
+              // Let the switcher key each transition independently. Skipping
+              // back can restore the same label before its first fade ends.
+              transitionBuilder: (child, animation) =>
+                  FadeTransition(opacity: animation, child: child),
+              switchInCurve: const Interval(.5, 1),
+              switchOutCurve: const Interval(.5, 1),
+              child: Text(
+                label,
+                key: ValueKey(label),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+            onPressed: behind ? backToLive : () => showHistory(context),
+          ),
+          const Expanded(child: Divider()),
+        ],
+      ),
+    );
+  }
+
+  static bool hasLiveDetails(RidePlayer p) {
+    final next = p.cues.next;
+    return next != null && (!p.hasStarted || next != p.entry.cues.last);
+  }
 
   List<CueCard> _upcoming(int index) {
     final cues = p.queue[index].entry.cues;
@@ -82,12 +144,6 @@ class LiveTimeline extends StatelessWidget {
           (anchor == null || anchor!.index == index);
       return (live ? upcoming.skip(1) : upcoming).toList(growable: false);
     }
-    // Earlier songs in this section are still ahead on the next pass of a loop.
-    if (p.hasStarted &&
-        index < p.index &&
-        !(p.queue[index].kind == p.kind && p.repeats(p.kind))) {
-      return const [];
-    }
     return cues;
   }
 
@@ -101,37 +157,6 @@ class LiveTimeline extends StatelessWidget {
     final count = (limit < 0 ? p.queue.length : limit) - first;
     final layout = anchor?.layout ?? layoutFor(p);
     final preview = layout.preview;
-    // Keep a changing cue from pushing the song being read out of view.
-    Widget coachingCards() {
-      final panel = ListenableBuilder(
-        listenable: p,
-        builder: (_, _) => CueDisplay(
-          p,
-          compact: compact,
-          foldCurrent: layout.foldCurrent && first == p.index,
-          preview: first == p.index && p.cues.next == null ? preview : null,
-          expanded: expanded == preview,
-          actions: actions,
-        ),
-      );
-      return LayoutBuilder(
-        builder: (context, box) {
-          final size = anchor?.cards;
-          final fixed = size != null && size.width == box.maxWidth;
-          return SizedBox(
-            key: cardsKey,
-            height: fixed ? size.height : null,
-            child: fixed
-                ? FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.topCenter,
-                    child: SizedBox(width: size.width, child: panel),
-                  )
-                : panel,
-          );
-        },
-      );
-    }
 
     Widget buildTrack(int index) {
       final track = p.queue[index];
@@ -152,11 +177,14 @@ class LiveTimeline extends StatelessWidget {
             TimelineTrack(
               p,
               index,
-              expanded: expanded == index && cues.isNotEmpty,
+              expanded:
+                  cues.isNotEmpty &&
+                  (expanded == index ||
+                      (lead && expanded != null && expanded! < first)),
               cues: cues,
               lead: lead,
               highlighted: kind == null && index == layout.highlight,
-              headerInPanel: inPanel || (lead && layout.foldCurrent),
+              headerInPanel: inPanel || lead,
               actions: actions,
             ),
             if (p.repeatsAt(index))
@@ -215,8 +243,23 @@ class LiveTimeline extends StatelessWidget {
       count: count,
       scroll: kind == null ? scroll : null,
       header: kind == null
-          ? coachingCards()
+          ? historyLink(context, first)
           : _SectionBreak(p, kind, count: count),
+      history: (index) {
+        final track = p.queue[index];
+        return Column(
+          key: ValueKey('earlier-$index'),
+          children: [
+            if (index == 0 || track.kind != p.queue[index - 1].kind)
+              _SectionBreak(p, track.kind, past: true),
+            _EarlierSong(
+              track.entry,
+              open: expanded == index,
+              onToggle: () => actions.toggle(index),
+            ),
+          ],
+        );
+      },
       lead: buildTrack(first),
       buildTrack: buildTrack,
       animate: kind == null && !MediaQuery.disableAnimationsOf(context),
@@ -234,12 +277,13 @@ class _TrackList extends StatefulWidget {
     required this.header,
     required this.lead,
     required this.buildTrack,
+    required this.history,
     required this.animate,
   });
   final int first, count;
   final ScrollController? scroll;
   final Widget header, lead;
-  final Widget Function(int) buildTrack;
+  final Widget Function(int) buildTrack, history;
   final bool animate;
   @override
   State<_TrackList> createState() => _TrackListState();
@@ -269,72 +313,246 @@ class _TrackListState extends State<_TrackList> {
   Widget build(BuildContext context) {
     final old = leaving;
     final start = old == null ? 1 : 2;
-    return ListView.builder(
+    // Let history grow backwards. Offset zero stays at the live boundary,
+    // independent of row heights, expanded cues or the length of the class.
+    const center = ValueKey('live-boundary');
+    return CustomScrollView(
       key: const ValueKey('timeline'),
       controller: widget.scroll,
       primary: false,
-      padding: const EdgeInsets.fromLTRB(2, 4, 2, 16),
-      itemCount: widget.count + start,
-      findChildIndexCallback: (key) {
-        final index = (key as ValueKey<int>).value;
-        if (index == -1) return 0;
-        if (index == old?.index) return 1;
-        final offset = index - widget.first;
-        return offset < 0 || offset >= widget.count ? null : start + offset;
-      },
-      itemBuilder: (context, row) {
-        if (row == 0) {
-          return KeyedSubtree(key: const ValueKey(-1), child: widget.header);
-        }
-        final departing = row < start;
-        final index = departing ? old!.index : widget.first + row - start;
-        final lead = index == widget.first;
-        final child = departing
-            ? old!.child
-            : lead
-            ? widget.lead
-            : widget.buildTrack(index);
-        return TweenAnimationBuilder<double>(
-          key: ValueKey(index),
-          duration: widget.animate ? AppMotion.advance : Duration.zero,
-          curve: AppMotion.ease,
-          tween: Tween(
-            begin: entering && lead ? 0.0 : 1.0,
-            end: departing ? 0.0 : 1.0,
+      center: center,
+      slivers: [
+        if (widget.scroll != null && widget.first > 0)
+          SliverList.builder(
+            itemCount: widget.first,
+            itemBuilder: (_, i) => widget.history(widget.first - 1 - i),
           ),
-          onEnd: () {
-            if (departing && leaving?.index == index) {
-              setState(() => leaving = null);
-            } else if (lead) {
-              entering = false;
-            }
-          },
-          child: IgnorePointer(
-            ignoring: departing,
-            child: ExcludeSemantics(excluding: departing, child: child),
+        SliverPadding(
+          key: center,
+          padding: const EdgeInsets.fromLTRB(2, 0, 2, 16),
+          sliver: SliverList.builder(
+            itemCount: widget.count + start,
+            findChildIndexCallback: (key) {
+              final index = (key as ValueKey<int>).value;
+              if (index == -1) return 0;
+              if (index == old?.index) return 1;
+              final offset = index - widget.first;
+              return offset < 0 || offset >= widget.count
+                  ? null
+                  : start + offset;
+            },
+            itemBuilder: (context, row) {
+              if (row == 0) {
+                return KeyedSubtree(
+                  key: const ValueKey(-1),
+                  child: widget.header,
+                );
+              }
+              final departing = row < start;
+              final index = departing ? old!.index : widget.first + row - start;
+              final lead = index == widget.first;
+              final child = departing
+                  ? old!.child
+                  : lead
+                  ? widget.lead
+                  : widget.buildTrack(index);
+              return TweenAnimationBuilder<double>(
+                key: ValueKey(index),
+                duration: widget.animate ? AppMotion.advance : Duration.zero,
+                curve: AppMotion.ease,
+                tween: Tween(
+                  begin: entering && lead ? 0.0 : 1.0,
+                  end: departing ? 0.0 : 1.0,
+                ),
+                onEnd: () {
+                  if (departing && leaving?.index == index) {
+                    setState(() => leaving = null);
+                  } else if (lead) {
+                    entering = false;
+                  }
+                },
+                child: IgnorePointer(
+                  ignoring: departing,
+                  child: ExcludeSemantics(excluding: departing, child: child),
+                ),
+                builder: (_, amount, item) => ClipRect(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    heightFactor: amount,
+                    child: Opacity(opacity: amount, child: item),
+                  ),
+                ),
+              );
+            },
           ),
-          builder: (_, amount, item) => ClipRect(
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              heightFactor: amount,
-              child: Opacity(opacity: amount, child: item),
+        ),
+      ],
+    );
+  }
+}
+
+/// A previous placement is read-only. Its title and cues never issue a
+/// playback command, even if the same recording occurs again later.
+class _EarlierSong extends StatelessWidget {
+  const _EarlierSong(this.entry, {required this.open, required this.onToggle});
+  final Entry entry;
+  final bool open;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final cues = entry.cues;
+    final duration = AppMotion.duration(context, AppMotion.expand);
+    return AnimatedContainer(
+      duration: duration,
+      curve: AppMotion.ease,
+      decoration: BoxDecoration(
+        color: open ? panel : Colors.transparent,
+        border: const Border(bottom: BorderSide(color: Colors.white12)),
+      ),
+      child: Column(
+        children: [
+          Semantics(
+            expanded: cues.isEmpty ? null : open,
+            child: InkWell(
+              onTap: cues.isEmpty ? null : () => toggle(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.check_circle_outline,
+                      color: muted,
+                      size: 17,
+                      semanticLabel: 'Earlier song',
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.displayTitle,
+                            maxLines: open ? null : 1,
+                            overflow: open ? null : TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: muted,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            [
+                              entry.displaySubtitle,
+                              if (cues.isNotEmpty) cueCount(cues.length),
+                            ].join(' · '),
+                            maxLines: open ? null : 1,
+                            overflow: open ? null : TextOverflow.ellipsis,
+                            style: const TextStyle(color: muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      durationToMMSS(entry.song.duration),
+                      style: digits.copyWith(fontSize: 12, color: muted),
+                    ),
+                    const SizedBox(width: 6),
+                    if (cues.isNotEmpty)
+                      AnimatedRotation(
+                        turns: open ? .5 : 0,
+                        curve: AppMotion.ease,
+                        duration: duration,
+                        child: const Icon(
+                          Icons.expand_more,
+                          color: muted,
+                          size: 19,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
-        );
-      },
+          MotionReveal(
+            open: open,
+            child: Builder(
+              builder: (_) => Padding(
+                padding: const EdgeInsets.only(left: 35, right: 12, bottom: 5),
+                child: Column(
+                  children: [
+                    for (final cue in cues) ...[
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              durationToMMSS(cue.offset),
+                              style: digits.copyWith(
+                                color: muted,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                cue.title,
+                                style: const TextStyle(fontSize: 14),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // History grows upward. Bring a tall disclosure's heading back into view
+  // once it opens, unless the user has already started another gesture.
+  Future<void> toggle(BuildContext context) async {
+    final position = Scrollable.of(context).position;
+    final before = position.pixels;
+    final delay = AppMotion.duration(context, AppMotion.expand);
+    final duration = AppMotion.duration(context, AppMotion.control);
+    onToggle();
+    if (open) return;
+    if (delay != Duration.zero) await Future<void>.delayed(delay);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!context.mounted ||
+        !(context.widget as _EarlierSong).open ||
+        position.pixels != before ||
+        position.isScrollingNotifier.value) {
+      return;
+    }
+    await Scrollable.ensureVisible(
+      context,
+      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      duration: duration,
+      curve: AppMotion.ease,
     );
   }
 }
 
 class _SectionBreak extends StatelessWidget {
-  const _SectionBreak(this.p, this.kind, {this.count});
+  const _SectionBreak(this.p, this.kind, {this.count, this.past = false});
+  final bool past;
   final RidePlayer p;
   final PlaylistKind kind;
   final int? count;
 
   @override
   Widget build(BuildContext context) {
-    final color = sectionColor(kind, p.preferences);
+    final color = past ? muted : sectionColor(kind, p.preferences);
     final label = kind.title.toUpperCase();
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 10, 0, 16),

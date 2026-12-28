@@ -6,6 +6,7 @@ import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'controls.dart';
+import 'queue_browser.dart';
 
 class StudioHeader extends StatelessWidget {
   const StudioHeader(
@@ -233,26 +234,31 @@ class StudioFooter extends StatelessWidget {
     required this.away,
     required this.checking,
     required this.backToLive,
-    required this.review,
+    required this.actions,
+    required this.behind,
+    required this.showDetails,
+    required this.expanded,
+    required this.browsingSection,
   });
   final RidePlayer p;
   final bool away, checking;
   final VoidCallback backToLive;
-  final ValueChanged<String> review;
+  final TrackActions actions;
+  final bool behind, showDetails, expanded, browsingSection;
   @override
   Widget build(BuildContext context) {
     final accent = sectionColor(p.kind, p.preferences);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        MotionReveal(open: away, child: returnButton(accent)),
         const Divider(height: 1),
+        _currentTrack(context, accent),
         AbsorbPointer(
           absorbing: checking,
           child: ListenableBuilder(
             listenable: p,
             builder: (_, _) =>
-                Transport(p, key: ValueKey(p.index), review: review),
+                Transport(p, key: ValueKey(p.index), review: actions.review),
           ),
         ),
         MotionReveal(open: p.showWorkoutStart, child: startButton()),
@@ -292,41 +298,115 @@ class StudioFooter extends StatelessWidget {
     );
   }
 
-  Widget returnButton(Color accent) => OutlinedButton(
-    onPressed: backToLive,
-    style: OutlinedButton.styleFrom(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      foregroundColor: accent,
-      backgroundColor: accent.withValues(alpha: .08),
-      side: BorderSide(color: accent.withValues(alpha: .55)),
-    ),
-    child: Row(
-      children: [
-        const Icon(Icons.vertical_align_top_rounded, size: 18),
-        const SizedBox(width: 6),
-        const Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text('Back to Live'),
+  Widget _currentTrack(BuildContext context, Color accent) {
+    final index = p.index;
+    final entry = p.entry;
+    final editable = actions.edit != null && !browsingSection;
+    final canToggle = showDetails && !browsingSection;
+    final duration = AppMotion.duration(context, AppMotion.expand);
+    return Padding(
+      key: const ValueKey('current-song'),
+      padding: const EdgeInsets.only(top: 5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              expanded: canToggle ? expanded : null,
+              child: InkWell(
+                onTap: away
+                    ? backToLive
+                    : canToggle
+                    ? () => actions.toggle(index)
+                    : null,
+                borderRadius: BorderRadius.circular(10),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    children: [
+                      SizedBox(width: 26, child: LiveLevelIndicator(p, accent)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: MotionSwap(
+                          (index, entry),
+                          panel: true,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                entry.displayTitle,
+                                style: TextStyle(
+                                  color: accent,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 17,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                entry.displaySubtitle,
+                                style: const TextStyle(
+                                  color: muted,
+                                  fontSize: 13,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (canToggle && !away)
+                        AnimatedRotation(
+                          duration: duration,
+                          curve: AppMotion.ease,
+                          turns: expanded ? .5 : 0,
+                          child: const Icon(
+                            Icons.expand_more,
+                            color: muted,
+                            size: 20,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: MotionSwap(
-            (p.index, p.cues.current?.id),
-            child: Text(
-              p.cues.current?.title ?? p.entry.displayTitle,
-              textAlign: TextAlign.end,
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-              style: const TextStyle(fontSize: 12, color: muted),
-            ),
+          if (editable && !away)
+            if (!showDetails)
+              actions.editSong(context, index, live: true)
+            else
+              IconButton(
+                tooltip: 'Edit song theme',
+                onPressed: () => actions.theme?.call(index),
+                icon: const Icon(Icons.edit_outlined, size: 19),
+              ),
+          MotionSize(
+            duration: AppMotion.expand,
+            alignment: Alignment.centerRight,
+            child: !away
+                ? const SizedBox.shrink()
+                : TextButton.icon(
+                    onPressed: backToLive,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      foregroundColor: accent,
+                    ),
+                    icon: Icon(
+                      behind
+                          ? Icons.vertical_align_bottom_rounded
+                          : Icons.vertical_align_top_rounded,
+                      size: 17,
+                    ),
+                    label: const Text(
+                      'Back to Live',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
