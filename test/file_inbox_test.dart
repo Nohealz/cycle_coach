@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'fixtures.dart';
 import 'widget_helpers.dart';
 
@@ -49,7 +50,9 @@ void main() {
   late FakeMusic music;
 
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      PreferenceStore.key: acceptedSettings(),
+    });
     files = _Files();
     music = FakeMusic()..seconds = 6;
   });
@@ -65,7 +68,7 @@ void main() {
       ProviderScope(
         overrides: [
           classFilesProvider.overrideWithValue(files),
-          musicProvider.overrideWithValue(music),
+          platformMusicProvider.overrideWithValue(music),
         ],
         child: const App(),
       ),
@@ -77,6 +80,21 @@ void main() {
       listen: false,
     );
   }
+
+  testWidgets('import stays local when the user declines matching', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    files.queue.add(exportPlans([ride('2')]));
+    await start(t);
+    expect(find.text('Review import'), findsOneWidget);
+    expect(music.requests, 0);
+    await tap(t, 'Connect to match songs');
+    await tap(t, 'Continue without music');
+    expect(find.text('Review import'), findsOneWidget);
+    await tap(t, 'Import class');
+    expect((await LocalStorageService().load()), hasLength(2));
+    expect(music.requests, 0);
+    expect(music.checked, isEmpty);
+  });
 
   testWidgets('a completed song check returns after import review', (t) async {
     await start(t);

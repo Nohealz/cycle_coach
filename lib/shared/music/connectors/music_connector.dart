@@ -94,7 +94,7 @@ class LibraryIssue implements Exception {
     'picker_unavailable' =>
       'The iPhone picker could not open. Choose songs below instead.',
     'disconnected' =>
-      'Reconnect your library in Settings or use silent rehearsal.',
+      'Connect your library in Settings or use silent rehearsal.',
     'missing' =>
       'This track is missing. Replace it with a song in your library.',
     'no_match' =>

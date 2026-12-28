@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
+import 'package:cycle_coach/shared/music/connectors/library_connection.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/services/class_focus.dart';
@@ -98,7 +99,7 @@ void main() {
       bool silent = false,
       bool session = true,
     }) => RidePlayer(
-      music,
+      LibraryConnection(music, !prefs.get(Pref.disconnected)),
       queue,
       isSession: session,
       preferences: prefs,
@@ -380,12 +381,29 @@ void main() {
       'repeated songs have independent queue occurrences and themes',
       () async {
         final original = queue[2].entry;
-        final repeat = original.duplicate().withTheme('Again');
+        final opening = cue.copyWith(
+          id: 'opening',
+          title: 'Recover',
+          offset: Duration.zero,
+        );
+        final repeat = original.duplicate().withTheme('Again').withCues([
+          opening,
+        ]);
         queue[3] = (kind: PlaylistKind.workout, entry: repeat);
         player = make(defaults);
         await player.select(2, continuePlaying: true);
-        music.current = repeat.song.id;
+        await player.seek(const Duration(seconds: 44));
+        expect(player.cues.next, cue);
+        expect(player.cues.remaining, const Duration(seconds: 1));
+        music.seconds = 45;
         await player.sample();
+        expect(player.cues.current, cue);
+        music.current = repeat.song.id;
+        music.seconds = 0;
+        await player.sample();
+        expect(player.position, Duration.zero);
+        expect(player.cues.current, opening);
+        expect(player.cues.next, isNull);
         expect(player.entry.theme, 'Again');
         expect(player.index, 3);
         music.current = 'unrecognized';

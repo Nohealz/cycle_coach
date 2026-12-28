@@ -8,7 +8,10 @@ import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'package:cycle_coach/shared/models/cue_card.dart';
 import 'package:cycle_coach/shared/services/audio_player_service.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
+import 'package:cycle_coach/shared/music/music_agreement.dart';
 import '../domain/live_session.dart';
+import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
+import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/features/backup/activity.dart';
 import 'controls.dart';
 import 'session_bar.dart';
@@ -64,6 +67,15 @@ class ClassPlayerScreen extends ConsumerWidget {
             }
 
             if (live == null) {
+              final music = ref.read(musicProvider);
+              if (!silent &&
+                  music.supported &&
+                  ride.entries.any(
+                    (entry) => entry.song.source == music.source,
+                  ) &&
+                  !ref.watch(preferencesProvider).musicAllowed) {
+                return _ChoosePlayback(ride);
+              }
               if (ref.watch(activityProvider) == Activity.idle) {
                 WidgetsBinding.instance.addPostFrameCallback((_) => start());
               }
@@ -115,6 +127,90 @@ class ClassPlayerScreen extends ConsumerWidget {
             );
           },
         );
+  }
+}
+
+/// Choose the playback mode before reserving a session or checking tracks.
+/// Reattaching to an active session always bypasses this choice.
+class _ChoosePlayback extends ConsumerStatefulWidget {
+  const _ChoosePlayback(this.ride);
+  final Ride ride;
+  @override
+  ConsumerState<_ChoosePlayback> createState() => _ChoosePlaybackState();
+}
+
+class _ChoosePlaybackState extends ConsumerState<_ChoosePlayback> {
+  bool busy = false;
+  String? problem;
+
+  void rehearseSilently() => context.replace(
+    Uri(
+      path: '/class-player',
+      queryParameters: {'id': widget.ride.id, 'silent': '1'},
+    ).toString(),
+  );
+
+  Future<void> connect() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      problem = null;
+    });
+    try {
+      final choice = await requestMusicConnection(context, ref);
+      if (mounted && choice == MusicChoice.silent) rehearseSilently();
+    } catch (e) {
+      problem = e is LibraryIssue
+          ? e.message
+          : 'Could not connect. Please retry.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final music = ref.read(musicProvider);
+    return Scaffold(
+      appBar: AppBar(leading: const BackLink(), title: Text(widget.ride.name)),
+      body: PageBody(
+        width: 490,
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Icon(Icons.headphones_rounded, size: 32, color: aqua),
+            ),
+            const SizedBox(height: 18),
+            const Text('How would you like to rehearse?', style: heading),
+            const SizedBox(height: 12),
+            const Text(
+              'Connect to play your songs with timed cues, or use the same cues and timings in silence.',
+              style: TextStyle(color: muted, fontSize: 16, height: 1.4),
+            ),
+            if (problem != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  problem!,
+                  style: const TextStyle(color: Colors.amber),
+                ),
+              ),
+            const SizedBox(height: 24),
+            FilledButton(
+              onPressed: busy ? null : connect,
+              child: Text('Connect ${music.displayName}'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: busy ? null : rehearseSilently,
+              child: const Text('Rehearse silently'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

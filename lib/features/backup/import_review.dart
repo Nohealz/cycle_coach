@@ -5,6 +5,7 @@ import 'package:cycle_coach/shared/data/song_repository.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
 import 'package:cycle_coach/shared/music/connectors/music_connector.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
+import 'package:cycle_coach/shared/music/music_agreement.dart';
 import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'class_files.dart';
@@ -49,6 +50,13 @@ class _ReviewState extends ConsumerState<_Review> {
     });
     try {
       stop = false;
+      if (!ref.read(preferencesProvider).musicAllowed) {
+        if (await requestMusicConnection(context, ref) !=
+                MusicChoice.connected ||
+            !mounted) {
+          return;
+        }
+      }
       matching = 'Connecting to your library…';
       final results = await matchPlans(
         chosen,
@@ -107,7 +115,7 @@ class _ReviewState extends ConsumerState<_Review> {
   Widget build(BuildContext context) {
     final library = ref.watch(classesProvider);
     final music = ref.watch(musicProvider);
-    final disconnected = ref.watch(preferencesProvider).get(Pref.disconnected);
+    final connected = ref.watch(preferencesProvider).musicAllowed;
     final songs = chosen
         .expand((r) => r.entries)
         .where((e) => !isDemo(e))
@@ -228,11 +236,15 @@ class _ReviewState extends ConsumerState<_Review> {
                       const Text(
                         'You can import now and replace unmatched songs in Edit. Your cues stay with each song.',
                       ),
-                      if (music.supported && !disconnected)
+                      if (music.supported)
                         OutlinedButton.icon(
                           onPressed: busy ? null : match,
                           icon: const Icon(Icons.library_music_outlined),
-                          label: const Text('Match my songs'),
+                          label: Text(
+                            connected
+                                ? 'Match my songs'
+                                : 'Connect to match songs',
+                          ),
                         )
                       else
                         const Text(
@@ -248,7 +260,8 @@ class _ReviewState extends ConsumerState<_Review> {
                       ),
                     ),
                   const SizedBox(height: 16),
-                  if (busy) const LinearProgressIndicator(),
+                  if (busy && ModalRoute.isCurrentOf(context) == true)
+                    const LinearProgressIndicator(),
                   if (matching != null) ...[
                     Text(stop ? 'Finishing current song…' : matching!),
                     TextButton(

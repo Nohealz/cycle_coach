@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:cycle_coach/shared/music/music_agreement.dart';
+import 'package:cycle_coach/shared/music/music_terms.dart';
 import 'class_focus_settings.dart';
 import '../../updates/launch_update.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -77,7 +79,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
 
   Future<void> refresh() async {
     final id = ++request;
-    if (!music.supported || prefs.get(Pref.disconnected)) return;
+    if (!music.supported || !prefs.musicAllowed) return;
     try {
       final status = await music.status();
       if (mounted && id == request) {
@@ -134,9 +136,12 @@ class _SettingsState extends ConsumerState<SettingsScreen>
       issue = null;
     });
     try {
-      if (!connected) await music.authorize();
-      if (!mounted) return;
-      await store.set(Pref.disconnected, connected);
+      if (connected) {
+        await store.set(Pref.disconnected, true);
+      } else if (await requestMusicConnection(context, ref) !=
+          MusicChoice.connected) {
+        return;
+      }
       if (mounted) {
         setState(() => access = connected ? null : LibraryAccess.authorized);
       }
@@ -149,11 +154,45 @@ class _SettingsState extends ConsumerState<SettingsScreen>
         );
         if (e is LibraryIssue && e.code == 'denied') {
           access = LibraryAccess.denied;
+          if (music.source == 'preview') {
+            issue = 'Turn on Silent library in the preview controls and retry.';
+          }
         }
       }
     } finally {
       if (mounted) setState(() => working = false);
     }
+  }
+
+  Future<void> withdraw() async {
+    if (working) return;
+    if (ref.read(sessionProvider) != null) {
+      notice(
+        context,
+        'End the current session before withdrawing your agreement.',
+      );
+      return;
+    }
+    final remove = await confirm(
+      context,
+      'Withdraw music agreement?',
+      'Cycle Coach will disconnect and forget your acceptance. Your classes, cues and song details will stay on this device. Device permissions are managed separately.',
+      'Withdraw',
+      destructive: true,
+    );
+    if (!mounted || !remove || ref.read(sessionProvider) != null) return;
+    request++;
+    setState(() => working = true);
+    await save(() async {
+      await store.withdrawMusicTerms();
+      if (!mounted) return;
+      setState(() {
+        access = null;
+        issue = null;
+      });
+      notice(context, 'Agreement withdrawn. Your classes are unchanged.');
+    });
+    if (mounted) setState(() => working = false);
   }
 
   Widget toggle(
@@ -316,11 +355,17 @@ class _SettingsState extends ConsumerState<SettingsScreen>
     final idle = ref.watch(activityProvider) == Activity.idle;
     final rides = library.asData?.value ?? const <Ride>[];
     final tracks = rides.expand((r) => r.entries);
-    final connected =
-        !s.get(Pref.disconnected) && access == LibraryAccess.authorized;
+    final inSession = ref.watch(sessionProvider) != null;
+    final connected = s.musicAllowed && access == LibraryAccess.authorized;
     final name = music.displayName;
+    final accepted = s.musicAcceptedAt?.toLocal();
+    final termsStatus = accepted == null
+        ? 'Version $musicTermsRevision · Not accepted'
+        : 'Version $musicTermsRevision · Accepted ${MaterialLocalizations.of(context).formatShortDate(accepted)}';
     final status = !music.supported
         ? 'Unavailable in this build'
+        : s.musicAcceptedAt == null
+        ? 'Not connected'
         : s.get(Pref.disconnected)
         ? 'Disconnected'
         : switch (access) {
@@ -346,22 +391,44 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                 ListTile(
                   title: Text(name),
                   subtitle: Text(
-                    issue ?? status,
+                    inSession && music.supported
+                        ? '$status · End the session to change music access.'
+                        : issue ?? status,
                     style: TextStyle(color: connected ? aqua : muted),
                   ),
                   trailing: !music.supported
                       ? null
                       : TextButton(
-                          onPressed: working ? null : () => connect(connected),
+                          onPressed: working || inSession
+                              ? null
+                              : () => connect(connected),
                           child: Text(
                             connected
                                 ? 'Disconnect'
-                                : s.get(Pref.disconnected)
+                                : accepted != null && s.get(Pref.disconnected)
                                 ? 'Reconnect'
                                 : 'Connect',
                           ),
                         ),
                 ),
+                if (music.supported) ...[
+                  ListTile(
+                    title: const Text('Music Terms'),
+                    subtitle: Text(termsStatus),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => showMusicTerms(context),
+                  ),
+                  if (accepted != null)
+                    ListTile(
+                      title: const Text('Withdraw agreement'),
+                      subtitle: Text(
+                        inSession
+                            ? 'End the session before withdrawing.'
+                            : 'Disconnect and clear your acceptance. Keep your classes.',
+                      ),
+                      onTap: working || inSession ? null : withdraw,
+                    ),
+                ],
                 if (music.device != null)
                   ListTile(
                     title: const Text('Open music permissions'),
@@ -608,8 +675,13 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                     ),
                   ),
                   subtitle: const Text(
-                    'Plan and teach cycling classes with timed cues. Your classes are stored on this device.',
+                    'Plan cycling classes and rehearse with timed cues. Your classes are stored on this device.',
                   ),
+                ),
+                ListTile(
+                  title: const Text('Privacy Policy'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => showPrivacy(context),
                 ),
                 if (ref.watch(updateChecksEnabled))
                   Consumer(
@@ -670,7 +742,7 @@ class _SettingsState extends ConsumerState<SettingsScreen>
                         ),
                       ),
                       ListTile(
-                        title: Text('Teaching live'),
+                        title: Text('During rehearsal'),
                         subtitle: Text(
                           'Tap a section to browse. Back to Live follows the current cue. Unlock the controls before starting a new section or ending a ride.',
                         ),

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../music/music_terms.dart';
+
 /// Typed, bounded values. Unknown settings from newer versions are ignored.
 class Setting<T extends Object> {
   const Setting(this.key, this.initial, [this.choices]);
@@ -61,9 +63,41 @@ class Preferences {
     return Preferences({..._data, setting.key: value});
   }
 
-  // An app-level disconnect is independent of display and teaching preferences.
-  Preferences defaults() =>
-      const Preferences().withValue(Pref.disconnected, get(Pref.disconnected));
+  static const _terms = 'musicTerms';
+
+  DateTime? get musicAcceptedAt {
+    final record = _data[_terms];
+    if (record case {
+      'revision': int revision,
+      'acceptedAt': String date,
+    } when revision == musicTermsRevision) {
+      final value = DateTime.tryParse(date);
+      if (value != null && value.isUtc && value.toIso8601String() == date) {
+        return value;
+      }
+    }
+    return null;
+  }
+
+  bool get musicAllowed => musicAcceptedAt != null && !get(Pref.disconnected);
+
+  // Acceptance never grants access by itself. A separate, deliberate Connect
+  // action must succeed before the library or a saved track can be used.
+  Preferences _agreement(DateTime? acceptedAt) {
+    final next = {..._data, Pref.disconnected.key: true}..remove(_terms);
+    if (acceptedAt != null) {
+      next[_terms] = {
+        'revision': musicTermsRevision,
+        'acceptedAt': acceptedAt.toUtc().toIso8601String(),
+      };
+    }
+    return Preferences(next);
+  }
+
+  Preferences defaults() => Preferences({
+    Pref.disconnected.key: get(Pref.disconnected),
+    if (_data.containsKey(_terms)) _terms: _data[_terms],
+  });
 }
 
 final preferencesProvider = StateNotifierProvider<PreferenceStore, Preferences>(
@@ -92,7 +126,7 @@ class PreferenceStore extends StateNotifier<Preferences> {
         state = Preferences(map);
       }
     } catch (_) {
-      // A damaged preference must never prevent library access.
+      // Keep saved classes available while requiring a new music decision.
       if (mounted) {
         state = const Preferences().withValue(Pref.disconnected, true);
       }
@@ -121,5 +155,11 @@ class PreferenceStore extends StateNotifier<Preferences> {
 
   Future<void> set<T extends Object>(Setting<T> key, T value) =>
       _write((s) => s.withValue(key, value));
+  Future<void> acceptMusicTerms() => _write(
+    (s) => s.musicAcceptedAt == null ? s._agreement(DateTime.now()) : s,
+  );
+
+  Future<void> withdrawMusicTerms() => _write((s) => s._agreement(null));
+
   Future<void> reset() => _write((s) => s.defaults());
 }

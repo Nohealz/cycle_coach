@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:convert';
+import 'package:cycle_coach/shared/music/music_terms.dart';
 import 'package:cycle_coach/app.dart';
 import 'package:cycle_coach/features/classes/domain/ride.dart';
 import 'package:cycle_coach/shared/music/connectors/connector_registry.dart';
@@ -35,10 +37,21 @@ Future<void> openPlayerFromHome(WidgetTester t) async {
   expect(find.byTooltip('End class'), findsOneWidget);
 }
 
+// Most existing workflow tests start after connection. Consent and migration
+// tests opt into a real fresh install instead.
+String acceptedSettings([String? prefs]) => jsonEncode(<String, dynamic>{
+  'musicTerms': {
+    'revision': musicTermsRevision,
+    'acceptedAt': '2026-01-02T13:01:00.000Z',
+  },
+  if (prefs != null) ...jsonDecode(prefs) as Map<String, dynamic>,
+});
+
 Future<FakeMusic> launch(
   WidgetTester t, {
   Size size = const Size(390, 844),
   bool empty = false,
+  bool accepted = true,
   List<Ride>? rides,
   FakeMusic? music,
   String? prefs,
@@ -48,13 +61,16 @@ Future<FakeMusic> launch(
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
   SharedPreferences.setMockInitialValues({
-    if (prefs != null) PreferenceStore.key: prefs,
+    if (accepted)
+      PreferenceStore.key: acceptedSettings(prefs)
+    else if (prefs != null)
+      PreferenceStore.key: prefs,
   });
   music ??= FakeMusic();
   if (!empty) await LocalStorageService().save(rides ?? [ride('1'), ride('2')]);
   await t.pumpWidget(
     ProviderScope(
-      overrides: [musicProvider.overrideWithValue(music)],
+      overrides: [platformMusicProvider.overrideWithValue(music)],
       child: const App(),
     ),
   );

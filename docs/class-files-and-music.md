@@ -17,6 +17,10 @@ Files contain the class name, song titles, artists, albums, known Clean or Expli
 
 ## iPhone playback
 
+[Music Terms](music-terms-draft.md) acceptance, in-app disconnect and iOS authorization are separate. The revision and UTC timestamp live only in local preferences. Settings reset preserves the music decision. An ordinary version bump does not ask again. Change `musicTermsRevision` only when the agreement changes materially. Do not migrate this record into class storage or exports.
+
+[LibraryConnection](../lib/shared/music/connectors/library_connection.dart) checks access at the connector boundary. The instance stays stable across preference changes so a session keeps its queue and playback clock. When testing a new provider, override `platformMusicProvider` so the same checks still apply. Before connecting, silent rehearsal uses the existing player. Prior Classes and Paste Song can reuse saved references without looking them up. Verify availability at connected playback.
+
 On iOS 16 and later the built-in **Songs** and **Playlists** tabs read the authorized [MusicKit library](https://developer.apple.com/documentation/musickit/musiclibraryrequest). [MusicKit ApplicationMusicPlayer](https://developer.apple.com/documentation/musickit/applicationmusicplayer) plays class music and cue previews. In a playlist, search stays within that list. Tap **Songs** to search the entire library.
 
 Cycle Coach saves the selected [song ID](https://developer.apple.com/documentation/musickit/song/id) and, when applicable, the source playlist ID on this iPhone. It reads the song from the [playlist tracks](https://developer.apple.com/documentation/musickit/playlist/tracks), so changing the playlist order does not change a saved class. When available, the picker shows the album and Clean or Explicit rating. The class builder also shows this rating.
@@ -50,9 +54,11 @@ MusicKit gets the ordered queue through the next manual stop. A pre-workout loop
 
 **Focus can expire during pauses or repeats.** Ending early leaves it active until the chosen time, unless you turn it off manually. Alarms, emergency bypass contacts, critical alerts, allowed callers and app exceptions can still make sounds or vibrate. Accepted calls, a lost audio route or competing audio can stop music. The app requests [fewer interruptions](https://developer.apple.com/documentation/avfaudio/avaudiosession/setprefersnointerruptionsfromsystemalerts(_:)) on its audio session. That preference cannot block incoming calls or control device-wide alerts.
 
-## Personal rehearsal and Spotify
+## Music permissions and commercial use
 
-The proposed Spotify use is a trainer practicing alone at home. Personal use removes the public class from this scenario. The [personal developer policy, section III](https://developer.spotify.com/personal/documentation/policy) still restricts integrating another service's content into the product and synchronizing recordings with visual media. Before a live integration, ask Spotify whether a one-provider-at-a-time app that also offers Apple Music is permissible and whether timed text cues are allowed. A personal account or a client ID alone does not answer these questions. No Spotify login, remote playback or data transfer is included.
+The [Apple Music review](apple-music-commercial.md) covers paid planning, personal rehearsal, timed cues and the song details carried by a shared plan. Live studio playback is outside this release. A class file supplies no audio or music rights. Use silent fixtures for timing and import tests.
+
+Spotify login, remote playback and playlist transfer are deferred. See the [Spotify backlog](spotify-backlog.md) for provider terms, commercial alternatives, business verification and the conditional technical plan.
 
 ## iPhone acceptance checks
 

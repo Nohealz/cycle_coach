@@ -14,6 +14,7 @@ import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'fixtures.dart';
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'widget_helpers.dart';
 
 const _channel = MethodChannel('cycle_coach/updates');
@@ -56,7 +57,9 @@ void main() {
   setUp(() {
     calls = [];
     store = 'testflight';
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      PreferenceStore.key: acceptedSettings(),
+    });
     PackageInfo.setMockInitialValues(
       appName: 'Cycle Coach',
       packageName: _bundle,
@@ -402,7 +405,7 @@ void main() {
               requiredUpdate: await lookup(),
             ),
           ),
-          musicProvider.overrideWithValue(FakeMusic()),
+          platformMusicProvider.overrideWithValue(FakeMusic()),
         ],
         child: const App(),
       ),

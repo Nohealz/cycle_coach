@@ -391,6 +391,8 @@ void main() {
     await t.tap(find.byType(Switch).first);
     await t.pumpAndSettle();
     await tap(t, 'Open test library');
+    await tap(t, 'I agree');
+    await tap(t, 'Connect test library');
     expect(find.text('Retry'), findsOneWidget);
     await t.tap(find.byType(Switch).first);
     await t.pumpAndSettle();
@@ -428,12 +430,15 @@ void main() {
   testWidgets(
     'native permission denial, Settings, resume and system selection',
     (t) async {
+      SharedPreferences.setMockInitialValues({
+        PreferenceStore.key: acceptedSettings(),
+      });
       final music = FakeMusic()..denied = true;
       final phone = FakeDevice();
       music.device = phone;
       await t.pumpWidget(
         ProviderScope(
-          overrides: [musicProvider.overrideWithValue(music)],
+          overrides: [platformMusicProvider.overrideWithValue(music)],
           child: MaterialApp(
             home: Builder(
               builder: (context) => Scaffold(
@@ -780,7 +785,7 @@ void main() {
     await tap(t, 'About Cycle Coach');
     expect(find.text('Troubleshooting').hitTestable(), findsOneWidget);
     await tap(t, 'Troubleshooting');
-    expect(find.text('Teaching live').hitTestable(), findsOneWidget);
+    expect(find.text('During rehearsal').hitTestable(), findsOneWidget);
     await tap(t, 'Library & data');
     expect(
       find.text('1 class  ·  1 song  ·  1 cue').hitTestable(),

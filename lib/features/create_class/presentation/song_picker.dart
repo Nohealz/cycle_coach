@@ -11,6 +11,7 @@ import 'package:cycle_coach/shared/theme/app_theme.dart';
 import 'package:cycle_coach/shared/utils/formatting.dart';
 import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'package:cycle_coach/features/classes/domain/prior_songs.dart';
+import 'package:cycle_coach/shared/music/music_agreement.dart';
 import 'cue_reuse.dart';
 import 'music_tile.dart';
 import 'selection_check.dart';
@@ -70,6 +71,8 @@ class _PickerState extends ConsumerState<SongPicker>
   bool get searchPlaylist =>
       playlist != null && (preview || music.device != null);
   bool get connected => access == LibraryAccess.authorized;
+  bool get localHistory =>
+      demo && !connected && music.supported && prior.hasLibrarySongs;
   Object keyOf(Entry e) => recordingKey(e) ?? e.song.id;
 
   String? historyLabel(Entry e) {
@@ -115,6 +118,7 @@ class _PickerState extends ConsumerState<SongPicker>
   }
 
   void updateAccess(LibraryAccess status) {
+    final hadAccess = connected;
     access = status;
     if (connected) return;
     tracks = [];
@@ -124,7 +128,9 @@ class _PickerState extends ConsumerState<SongPicker>
     tab = _SourceTab.songs;
     playlistFilter = '';
     search.clear();
-    selected.removeWhere((_, entry) => entry.song.source == music.source);
+    if (hadAccess) {
+      selected.removeWhere((_, entry) => entry.song.source == music.source);
+    }
   }
 
   void failure(Object issue) {
@@ -150,19 +156,25 @@ class _PickerState extends ConsumerState<SongPicker>
       error = null;
     });
     try {
-      final settings = ref.read(preferencesProvider.notifier);
-      if (ref.read(preferencesProvider).get(Pref.disconnected)) {
-        if (!request) {
-          setState(() {
-            updateAccess(LibraryAccess.undetermined);
-            busy = false;
-          });
+      await ref.read(preferencesProvider.notifier).ready;
+      if (!mounted || current != generation) return;
+      if (request) {
+        final choice = await requestMusicConnection(context, ref);
+        if (!mounted || current != generation) return;
+        if (choice != MusicChoice.connected) {
+          if (choice == MusicChoice.silent) {
+            switchSource();
+          } else {
+            setState(() => busy = false);
+          }
           return;
         }
-        await music.authorize();
-        await settings.set(Pref.disconnected, false);
-      } else if (request) {
-        await music.authorize();
+      } else if (!ref.read(preferencesProvider).musicAllowed) {
+        setState(() {
+          updateAccess(LibraryAccess.undetermined);
+          busy = false;
+        });
+        return;
       }
       final status = request ? LibraryAccess.authorized : await music.status();
       if (!mounted || current != generation) return;
@@ -293,7 +305,11 @@ class _PickerState extends ConsumerState<SongPicker>
     if (verifying) return;
     verifying = true;
     try {
-      final checked = await checkSelection(context, music, songs);
+      // A saved reference can be reused locally just like Paste Song.
+      // Without a connection, verify the recording at music playback instead.
+      final checked = !connected
+          ? songs
+          : await checkSelection(context, music, songs);
       if (!mounted || checked == null) return;
       if (checked.isEmpty) {
         setState(selected.clear);
@@ -409,11 +425,15 @@ class _PickerState extends ConsumerState<SongPicker>
         const SizedBox(height: 24),
         if (error != null)
           Text(error!, style: const TextStyle(color: Colors.amber)),
-        if (busy)
+        if (busy && ModalRoute.isCurrentOf(context) == true)
           const Center(child: CircularProgressIndicator())
         else if (!restricted)
           FilledButton(
-            onPressed: canOpen ? settings : () => connect(request: true),
+            onPressed: busy
+                ? null
+                : canOpen
+                ? settings
+                : () => connect(request: true),
             child: Text(
               canOpen
                   ? 'Open Settings'
@@ -428,6 +448,14 @@ class _PickerState extends ConsumerState<SongPicker>
           TextButton(
             onPressed: () => connect(),
             child: const Text('Check access'),
+          ),
+        if (!busy && prior.hasLibrarySongs)
+          TextButton(
+            onPressed: () {
+              switchSource();
+              navigate(target: _SourceTab.prior);
+            },
+            child: const Text('Prior Classes'),
           ),
         const SizedBox(height: 8),
         TextButton(
@@ -470,8 +498,10 @@ class _PickerState extends ConsumerState<SongPicker>
     );
     final header = <Widget>[
       if (demo) ...[
-        const Text(
-          'Silent tracks for practicing cues and timing.',
+        Text(
+          showPrior && localHistory
+              ? 'Use saved song details and cues. Connect to check recordings before playback.'
+              : 'Silent tracks for practicing cues and timing.',
           style: TextStyle(color: muted),
         ),
         const SizedBox(height: 12),
@@ -597,7 +627,7 @@ class _PickerState extends ConsumerState<SongPicker>
         ),
     ];
     final entries = showPrior
-        ? prior.search(search.text, demoOnly: demo)
+        ? prior.search(search.text, demoOnly: demo && !localHistory)
         : demo
         ? demoTracksList
         : tracks;
@@ -673,7 +703,9 @@ class _PickerState extends ConsumerState<SongPicker>
   @override
   Widget build(BuildContext context) {
     final accent = sectionColor(widget.section, ref.watch(preferencesProvider));
-    final name = demo
+    final name = showPrior && localHistory
+        ? 'Saved songs'
+        : demo
         ? 'Demo tracks'
         : connected
         ? music.displayName

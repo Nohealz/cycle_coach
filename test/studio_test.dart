@@ -355,7 +355,7 @@ void main() {
     () async {
       p.configure(defaults.withValue(Pref.disconnected, true));
       await p.toggle();
-      expect(p.error, contains('Reconnect'));
+      expect(p.error, contains('Connect your library'));
       final rehearsal = RidePlayer(
         music,
         fullQueue(),

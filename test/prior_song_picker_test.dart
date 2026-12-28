@@ -63,6 +63,33 @@ Future<Ride> save(WidgetTester t) async {
 void main() {
   useTestFonts();
   testWidgets(
+    'saved songs and cue sets can be copied without a music decision',
+    (t) async {
+      final music = await launch(
+        t,
+        rides: sources,
+        music: Library(),
+        accepted: false,
+      );
+      await tap(t, 'Create Class');
+      await t.enterText(find.byType(TextField).first, 'New ride');
+      await tap(t, 'Add Song');
+      await tap(t, 'Prior Classes');
+      expect(find.text('I agree'), findsNothing);
+      await tap(t, 'Track A');
+      await tap(t, 'Add (1)');
+      await tap(t, 'Speed intervals');
+      await tap(t, 'Use 2 cues and theme');
+      final entry = (await save(t)).entries.single;
+      expect(entry.song.appleMusicId, sprint.song.appleMusicId);
+      expect(entry.song.id, isNot(sprint.song.id));
+      expect(entry.cues.map((c) => c.offset.inSeconds), [0, 30]);
+      expect(music.requests, 0);
+      expect(music.checked, isEmpty);
+      expect(music.calls, isEmpty);
+    },
+  );
+  testWidgets(
     'one prior row, local theme search, back, reuse and add a new theme',
     (t) async {
       final music = await open(t);

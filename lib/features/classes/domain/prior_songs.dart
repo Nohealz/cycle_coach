@@ -127,6 +127,8 @@ class PriorSongs {
   }
   final _songs = <RecordingKey, _PriorSong>{};
 
+  bool get hasLibrarySongs => _songs.keys.any((key) => key.source != 'demo');
+
   List<Entry> search(String input, {bool demoOnly = false}) {
     final term = input.trim().toLowerCase();
     return [

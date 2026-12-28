@@ -24,7 +24,7 @@ void main() {
 
 Widget previewApp(PreviewLibrary library, {String? update}) => ProviderScope(
   overrides: [
-    musicProvider.overrideWithValue(library),
+    platformMusicProvider.overrideWithValue(library),
     if (update == 'required')
       launchUpdateProvider.overrideWith(
         (_) => const UpdateCheckResult(

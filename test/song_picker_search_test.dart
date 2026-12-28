@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:cycle_coach/shared/settings/preferences.dart';
 import 'widget_helpers.dart';
 
 final search = find.byType(CupertinoSearchTextField);
@@ -16,12 +17,14 @@ Future<void> openLibrary(WidgetTester t) async {
   t.view.physicalSize = const Size(390, 844);
   addTearDown(t.view.resetPhysicalSize);
   addTearDown(t.view.resetDevicePixelRatio);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues({
+    PreferenceStore.key: acceptedSettings(),
+  });
   final library = PreviewLibrary(PreviewClock(() => Duration.zero));
   await library.authorize();
   await t.pumpWidget(
     ProviderScope(
-      overrides: [musicProvider.overrideWithValue(library)],
+      overrides: [platformMusicProvider.overrideWithValue(library)],
       child: const App(),
     ),
   );

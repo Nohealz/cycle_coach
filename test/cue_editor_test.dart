@@ -137,9 +137,10 @@ void main() {
   testWidgets(
     'Inline cue rename cancels, keeps blanks, and commits with the keyboard or Done',
     (t) async {
-      final p = (await openEditor(t)).player;
+      final music = FakeMusic();
+      final p = (await openEditor(t, music: music)).player;
       await tap(t, 'Play');
-      final before = [...(p.music as FakeMusic).calls];
+      final before = [...music.calls];
       Future<void> typeName(String text) async {
         await t.tap(find.byTooltip('Edit cue'));
         await t.pumpAndSettle();
@@ -162,7 +163,7 @@ void main() {
       await t.testTextInput.receiveAction(TextInputAction.done);
       await t.pumpAndSettle();
       expect(p.entry.cues.single, cue.copyWith(title: 'Ride tall'));
-      expect((p.music as FakeMusic).calls, before);
+      expect(music.calls, before);
       expect(p.playing, isTrue);
       await tap(t, 'Pause');
       await typeName('  Sprint  ');
@@ -256,8 +257,10 @@ void main() {
           offset: const Duration(seconds: 60),
         ),
       ]);
+      final music = FakeMusic();
       final p = (await openEditor(
         t,
+        music: music,
         plan: base.replaceEntry(entry),
         size: const Size(320, 568),
       )).player;
@@ -266,7 +269,7 @@ void main() {
       await tap(t, '+1');
       await tap(t, '−1');
       expect(p.playing, isTrue);
-      expect((p.music as FakeMusic).calls.where((s) => s.startsWith('seek ')), [
+      expect(music.calls.where((s) => s.startsWith('seek ')), [
         'seek 45',
         'seek 46',
         'seek 45',
@@ -288,8 +291,12 @@ void main() {
             offset: Duration(seconds: i),
           ),
       ]);
-      final p = (await openEditor(t, plan: base.replaceEntry(entry))).player;
-      final music = p.music as FakeMusic;
+      final music = FakeMusic();
+      final p = (await openEditor(
+        t,
+        music: music,
+        plan: base.replaceEntry(entry),
+      )).player;
       await tap(t, 'Play');
       final calls = [...music.calls];
       final handles = find.byIcon(Icons.drag_handle);
@@ -342,7 +349,12 @@ void main() {
         offset: const Duration(seconds: 239),
       ),
     ]);
-    final p = (await openEditor(t, plan: base.replaceEntry(entry))).player;
+    final music = FakeMusic();
+    final p = (await openEditor(
+      t,
+      music: music,
+      plan: base.replaceEntry(entry),
+    )).player;
     final finger = await t.startGesture(t.getCenter(find.text('Opening')));
     await t.pump(const Duration(milliseconds: 550));
     await t.pump(const Duration(milliseconds: 240));
@@ -355,16 +367,16 @@ void main() {
     await t.pumpAndSettle();
     expect(p.entry.cues.map((c) => c.id), ['end', 'start']);
     expect(p.entry.cues.map((c) => c.offset.inSeconds), [238, 239]);
-    expect((p.music as FakeMusic).calls, isEmpty);
+    expect(music.calls, isEmpty);
   });
 
   testWidgets(
     'Mark is immediate, uses whole seconds and never replaces a cue',
     (t) async {
-      final editor = await openEditor(t);
+      final music = FakeMusic();
+      final editor = await openEditor(t, music: music);
       final p = editor.player;
       await tap(t, 'Play');
-      final music = p.music as FakeMusic;
       final before = [...music.calls];
       for (final time in [0, 10, 45, 12, 20]) {
         music.seconds = time;

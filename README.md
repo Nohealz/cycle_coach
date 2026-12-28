@@ -1,6 +1,8 @@
 # Cycle Coach
 
-Build an indoor cycling class, place timed coaching cues and rehearse or teach from your phone.
+Plan indoor cycling classes, add timed coaching cues and rehearse on your phone.
+
+**Release focus** · Paid planning tools and personal rehearsal. The [Apple Music review](docs/apple-music-commercial.md) covers optional listening, timed cues, sharing and pricing. Live studio playback and the [Spotify integration](docs/spotify-backlog.md) are deferred.
 
 ## Try it
 
@@ -8,13 +10,17 @@ Use **Try sample class** on a fresh installation for a 13-minute silent ride. Th
 
 ### Add music on iPhone
 
-1. Tap **Create Class → Add Song → Connect**. Allow access to Media & Apple Music. If you previously denied access, tap **Open Settings**, allow access and return to the app. **Use silent demo tracks** works without permission.
+1. Tap **Create Class → Add Song → Connect**. Read the Music Terms and Privacy Policy, then choose **I agree**. **Connect Apple Music** is a separate step. It requests Media & Apple Music permission if needed and never starts playback. If permission was denied, use **Open Settings** and return to the app. **Continue without music** leaves your draft intact.
 2. Search **Songs** by title, artist or album, open **Playlists**, or choose **Open iPhone music picker** to browse with [Apple's picker](https://developer.apple.com/documentation/mediaplayer/displaying-a-media-picker-from-your-app). To find a song outside your library, add it in Music, then refresh Cycle Coach.
-3. Tap songs in the order you want or choose **Select all** in a playlist. The selection count and duration follow you across searches. Each song is selected once. Tap **Add** to check the tracks before they enter your class. The iPhone app saves the exact MusicKit recording from **Songs** or **Playlists**. Search inside a playlist to narrow the list, or tap **Songs** to search the whole library. If the original recording cannot be verified and there are alternatives, choose one and tap **Use this copy**. You can retry an unavailable song or **Skip song** in a batch. Cancel keeps your selection in the picker. This check also runs on **Replace track** and **Paste Song**, even with the pre-playback check turned off.
+3. Tap songs in the order you want or choose **Select all** in a playlist. The selection count and duration follow you across searches. Each song is selected once. Tap **Add** to check the tracks before they enter your class. The iPhone app saves the exact MusicKit recording from **Songs** or **Playlists**. Search inside a playlist to narrow the list, or tap **Songs** to search the whole library. If the original recording cannot be verified and there are alternatives, choose one and tap **Use this copy**. You can retry an unavailable song or **Skip song** in a batch. Cancel keeps your selection in the picker. When connected, this check also runs on **Replace track** and **Paste Song**, even with the pre-playback check turned off.
 
 ### Reuse songs from saved classes
 
-**Add Song** opens **Songs**. Search **Prior Classes** by title, artist, theme or class name to see one row per recording in your other saved classes. Silent demos are available without connecting. Each distinct theme and cue sequence appears once, with the most recently edited source first. A track with no prior cues can still be added.
+You can also connect from **Settings → Music & connections**. **Disconnect** keeps your agreement. **Withdraw agreement** clears it and disconnects. End any playing or paused session first. Neither action deletes classes or changes the iPhone permission. The Music Terms and Privacy Policy can be read offline.
+
+Without a connection, use **Prior Classes** to reuse locally saved song references and cues or choose **Use silent demo tracks**. Music checks for local copies wait until you connect and request playback. Opening a saved music class offers **Rehearse silently**. The silent sample needs no agreement.
+
+With a connection, **Add Song** opens **Songs**. Search **Prior Classes** by title, artist, theme or class name to see one row per recording in your other saved classes. Silent demos are available without connecting. Each distinct theme and cue sequence appears once, with the most recently edited source first. A track with no prior cues can still be added.
 
 After the recording check, preview a matching set and choose **Use cues and theme** or **Add without cues**. For a batch, choose sets for individual tracks on **Review cues** and leave the rest blank. Different recording IDs and ratings stay separate. The copy keeps the newly chosen recording. Renaming, moving or deleting its cues leaves the original unchanged. Saving a variation in another class makes it available alongside the original. Removing the last class with a set removes it from suggestions. **Replace track** keeps the current theme and cues.
 
@@ -54,7 +60,7 @@ The iPhone app checks for updates automatically only on a fresh launch. A newer 
 Run `python tool/phone_preview.py` to open [the phone preview](http://127.0.0.1:8743/). It builds on first use, then reuses the compiled version. Keep the terminal open. This uses Python 3 and Flutter, with no Apple login, network music requests or iOS build.
 
 - Start **Try sample class**, press **Play** and switch from **1×** to **4×** or **12×** to rehearse cue transitions. Tap **Start Workout** to leave the pre-workout loop. To run the whole 13-minute sample automatically in about 65 seconds, enable **Start workout automatically** and turn off **Repeat post-workout** first.
-- In **Create Class → Add Song → Open test library**, browse 30 fictional tracks and four playlists. Choose **Morning Arc**, then **Playlists → Climbs & endurance → Select all**. Look for **Add (8)** and 41:16. Search for “ridge” to check that the song stays checked. Turn off **Silent library** and refresh the library to try denied access. Turn it back on and retry.
+- Choose **Create Class → Add Song → Open test library**. On first connection, tap **I agree → Connect test library**. This choice stays in that browser. You can browse 30 fictional tracks and four playlists. Choose **Morning Arc**, then **Playlists → Climbs & endurance → Select all**. Look for **Add (8)** and 41:16. Search for “ridge” to check that the song stays checked. Turn off **Silent library** and refresh the library to try denied access. Turn it back on and retry.
 - To try [two versions in a playlist](http://127.0.0.1:8743/?versions=1), open **Add Song** and connect the test library. Open **Playlists** and choose **Warm-up spins**. Tap either or both versions of **Morning Arc**. Check the order and ratings in the builder. Neither selection needs an extra confirmation.
 - To try the chooser, [open the sample copies preview](http://127.0.0.1:8743/?copies=1). Add **Morning Arc** from the test library and choose between two available versions. The regular preview keeps a single match.
 - Tap the current model to choose from nine sizes and use **Rotate** to change orientation without leaving a draft. The default is 402 × 874 points. The preview approximates safe areas and uses Flutter's iOS theme. See [iPhone sizes in points](https://useyourloaf.com/blog/iphone-17-screen-sizes/), [Apple's 18 Pro specifications](https://www.apple.com/iphone-18-pro/specs/) and [Duo measurements](https://randyventures.com/blog/iphone-duo-screen-sizes-and-layout-notes-for-developers/). Native permissions, Apple's picker, audio, routing, background behavior and touch input need a physical device.

@@ -149,7 +149,7 @@ Future<_Library> _open(
   messenger.setMockMethodCallHandler(_music, lib.handle);
   addTearDown(() => messenger.setMockMethodCallHandler(_music, null));
   SharedPreferences.setMockInitialValues({
-    if (edit) PreferenceStore.key: '{"preflight":false}',
+    PreferenceStore.key: acceptedSettings(edit ? '{"preflight":false}' : null),
   });
   final song = track('B1').song.copyWith(
     title: 'good 4 u',

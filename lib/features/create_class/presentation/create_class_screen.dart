@@ -358,7 +358,7 @@ class _DraftState extends ConsumerState<_Draft> {
       keepScreenOn: false,
       // A single-track editor always stops at the end of its preview.
       preferences: prefs.withValue(Pref.advance, false),
-      silent: ref.read(sessionProvider) != null || prefs.get(Pref.disconnected),
+      silent: ref.read(sessionProvider) != null || !prefs.musicAllowed,
       elapsed: ref.read(rehearsalTimeProvider),
     );
     final edited = await Navigator.push<Entry>(
@@ -373,14 +373,12 @@ class _DraftState extends ConsumerState<_Draft> {
   Future<void> paste(PlaylistKind kind, int at) async {
     final original = clipboard;
     if (original == null) return;
-    if (original.song.source == 'apple-ios' &&
-        ref.read(preferencesProvider).get(Pref.disconnected)) {
-      notice(context, 'Reconnect Apple Music before pasting this song.');
-      return;
-    }
-    final checked = await checkSelection(context, ref.read(musicProvider), [
-      original.duplicate(),
-    ]);
+    // Local copies keep their references. Only a connected library can
+    // revalidate a recording, and the player checks it before playback.
+    final copy = original.duplicate();
+    final checked = ref.read(preferencesProvider).musicAllowed
+        ? await checkSelection(context, ref.read(musicProvider), [copy])
+        : [copy];
     if (!mounted || checked == null || clipboard != original) return;
     edit(() {
       sections[kind]!.insert(at, checked.single);
